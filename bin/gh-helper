@@ -1,0 +1,66 @@
+#!/usr/bin/env zsh
+################################################################################
+# gh-helper
+#   © 2026 YOCKOW.
+#     Licensed under MIT License.
+#     See "LICENSE.txt" for more information.
+################################################################################
+
+set -eu
+
+declare -r commandName=$(basename "$0")
+declare -r subcommandName="${1:-view-help}"
+if [[ $#@ -gt 0 ]]; then
+  shift
+fi
+declare -r commandArguments=($@)
+
+# Misc. functions
+################################################################################
+
+function view-note() {
+  local -r message="${1-Unknown warning.}"
+  print -P "%F{blue}note: %f$message" >&2
+}
+
+function view-warning() {
+  local -r message="${1-Unknown warning.}"
+  print -P "%F{yellow}warning: %f$message" >&2
+}
+
+function view-error() {
+  local -r message="${1-Unknown error.}"
+  print -P "%F{red}error: %f$message" >&2
+}
+
+# Subcommands
+################################################################################
+
+function pass() {
+  gh $@
+}
+
+function view-help() {
+  echo "Usage: ${commandName} <subcommand> [options]"
+  echo ""
+  echo "Subcommands:"
+  echo '  - pass: All arguments are passed to `gh`'
+}
+
+# Execute subcommand
+################################################################################
+
+case "$subcommandName" in
+pass | \
+view-help)
+  $subcommandName $commandArguments
+;;
+--help)
+  view-help $commandArguments
+;;
+*)
+  view-error "Unexpected subcommand name: ${subcommandName}"
+  view-help
+  exit 1
+;;
+esac
