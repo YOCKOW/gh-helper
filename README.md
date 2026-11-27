@@ -1,6 +1,6 @@
 # What is `gh-helper`?
 
-It's a tool that support `gh` cli. Note that it is expected that this tool is used in GitHub Actions.
+It's a tool that supports `gh` cli. Note that it is expected that this tool is used in GitHub Actions.
 
 
 # Requirements
