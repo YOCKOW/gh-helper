@@ -8,59 +8,167 @@
 
 set -eu
 
-declare -r commandName=$(basename "$0")
-declare -r subcommandName="${1:-view-help}"
-if [[ $#@ -gt 0 ]]; then
-  shift
-fi
-declare -r commandArguments=($@)
-
-# Misc. functions
+# Constants/Variables
 ################################################################################
 
-function view-note() {
-  local -r message="${1-Unknown warning.}"
-  print -P "%F{blue}note: %f$message" >&2
+declare -r commandName=$(basename "$0")
+declare -a commandArguments=($@)
+declare subcommandName=""
+declare -A commonParsedArguments=(
+  [help]="false"
+  [verbose]="false"
+)
+declare -r -A subcommands=(
+  [pass]='All arguments are passed to `gh`.'
+  [view-help]='View this message.'
+)
+
+
+## Parse Common Arguments
+function __parseCommonArguments() {
+  local -A parsedArguments=()
+  zparseopts -D -E -M -A parsedArguments -- \
+    -help \
+    v -verbose=v
+
+  commandArguments=($@)
+
+  if [[ -n "${parsedArguments[(i)--help]}" ]]; then
+    commonParsedArguments[help]="true"
+  fi
+
+  if [[ -n "${parsedArguments[(i)-v]}" ]]; then
+    commonParsedArguments[verbose]="true"
+  fi
+}
+__parseCommonArguments $commandArguments
+
+if [[ ${#commandArguments[@]} -lt 1 ]]; then
+  commonParsedArguments[help]="true"
+else
+  subcommandName="${commandArguments[1]}"
+  commandArguments=($commandArguments[2,-1]) # shift
+fi
+
+# Internal Functions
+################################################################################
+
+function printError() {
+  local -r message="$1"
+  printf '\033[31merror:\033[m %s\n' "$message" 1>&2
 }
 
-function view-warning() {
-  local -r message="${1-Unknown warning.}"
-  print -P "%F{yellow}warning: %f$message" >&2
+function printWarning() {
+  local -r message="$1"
+  printf '\033[33mwarning:\033[m %s\n' "$message" 1>&2
 }
 
-function view-error() {
-  local -r message="${1-Unknown error.}"
-  print -P "%F{red}error: %f$message" >&2
+function printInfo() {
+  local -r message="$1"
+  printf '\033[2minfo:\033[m %s\n' "$message" 1>&2
+}
+
+function fatalError() {
+  printError "$1"
+  exit 1
+}
+
+function assertionFailed() {
+  local -r message="$1"
+  local -r lineNumber="${2:-0}"
+  echo "❗ Assertion failed (bug): line ${lineNumber}: $message" 1>&2
+  exit 1
+}
+
+function isTrue() {
+  local -r booleanValue="${1:-false}"
+  if [[ "${(L)booleanValue}" == "true" ]]; then
+    return 0
+  fi
+  return 1
+}
+
+function isVerbose() {
+  if isTrue "${commonParsedArguments[verbose]}"; then
+    return 0
+  fi
+  return 1
+}
+
+function shouldViewHelp() {
+  if isTrue "${commonParsedArguments[help]}"; then
+    return 0
+  fi
+  return 1
+}
+
+function verbosePrint() {
+  if isVerbose; then
+    printInfo "$1"
+  fi
+}
+
+function requireCommand() {
+  local -r requiredCommandName="$1"
+  local -r howToGet="${2:-}"
+  if ! command -v "$requiredCommandName" 1>/dev/null; then
+    printError "Missing required command: ${requiredCommandName}"
+    if [[ -n "$howToGet" ]]; then
+      printInfo "Try this: ${howToGet}"
+    fi
+    exit 1
+  fi
+}
+
+function viewHelp() {
+  echo "[OVERVIEW]"
+  echo "Helper tool for gh cli."
+  echo
+  echo "[SYNTAX]"
+  echo "$commandName <subcommand> [options]"
+  echo
+
+  echo "[SUBCOMMANDS]"
+  local sub
+  local line
+  for sub in ${(@ok)subcommands}; do
+    echo "    $sub:"
+    for line in ${(ps:\n:)subcommands[$sub]}; do
+      echo "        ${=${=line}}"
+    done
+  done
+  echo
 }
 
 # Subcommands
 ################################################################################
 
 function pass() {
-  gh $@
+  if shouldViewHelp; then
+    gh $@ --help
+  else
+    gh $@
+  fi
 }
 
 function view-help() {
-  echo "Usage: ${commandName} <subcommand> [options]"
-  echo ""
-  echo "Subcommands:"
-  echo '  - pass: All arguments are passed to `gh`'
+  viewHelp
 }
 
 # Execute subcommand
 ################################################################################
 
-case "$subcommandName" in
-pass | \
-view-help)
-  $subcommandName $commandArguments
-;;
---help)
-  view-help $commandArguments
-;;
-*)
-  view-error "Unexpected subcommand name: ${subcommandName}"
-  view-help
+if [[ -z "$subcommandName" ]]; then
+  verbosePrint "No subcommand name was given."
+  viewHelp
+  exit 0
+fi
+
+if [[ -z "${subcommands[(i)$subcommandName]}" ]]; then
+  printError "Unexpected subcommand name: $subcommandName"
+  viewHelp 1>&2
   exit 1
-;;
-esac
+fi
+
+requireCommand gh "See https://cli.github.com/"
+$subcommandName $commandArguments
