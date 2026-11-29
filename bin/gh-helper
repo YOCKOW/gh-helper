@@ -16,6 +16,7 @@ declare -a commandArguments=($@)
 declare subcommandName=""
 declare -A commonParsedArguments=(
   [help]="false"
+  [repository]=''
   [verbose]="false"
 )
 declare -r -A subcommands=(
@@ -29,12 +30,17 @@ function __parseCommonArguments() {
   local -A parsedArguments=()
   zparseopts -D -E -M -A parsedArguments -- \
     -help \
+    R: -repo:=R \
     v -verbose=v
 
   commandArguments=($@)
 
   if [[ -n "${parsedArguments[(i)--help]}" ]]; then
     commonParsedArguments[help]="true"
+  fi
+
+  if [[ -n "${parsedArguments[(i)-R]}" ]]; then
+    commonParsedArguments[repository]="${parsedArguments[-R]#=}"
   fi
 
   if [[ -n "${parsedArguments[(i)-v]}" ]]; then
@@ -120,6 +126,14 @@ function requireCommand() {
   fi
 }
 
+function viewCommonOptions() {
+  echo "[COMMON OPTIONS]"
+  echo "    -R, --repo <string>:"
+  echo "        Another repository using the [HOST/]OWNER/REPO format. (Default: none)"
+  echo
+}
+
+
 function viewHelp() {
   echo "[OVERVIEW]"
   echo "Helper tool for gh cli."
@@ -138,16 +152,41 @@ function viewHelp() {
     done
   done
   echo
+
+  viewCommonOptions
 }
 
 # Subcommands
 ################################################################################
 
 function pass() {
+  local -A localParsedArguments=()
+  zparseopts -D -E -M -A localParsedArguments -- \
+    R: -repo:=R
+
+  local specifiedRepository=""
+  if [[ -n "${localParsedArguments[(i)-R]}" ]]; then
+    specifiedRepository="${localParsedArguments[-R]#=}"
+  fi
+  if [[ -z "$specifiedRepository" ]] && [[ -n "${commonParsedArguments[repository]}" ]]; then
+    specifiedRepository="${commonParsedArguments[repository]}"
+  fi
+
+  local -a ghArguments=($@)
+  if [[ -n "$specifiedRepository" ]]; then
+    ghArguments=(--repo "${specifiedRepository}" $ghArguments)
+  fi
   if shouldViewHelp; then
-    gh $@ --help
+    ghArguments=($ghArguments --help)
+  fi
+
+
+  if isVerbose; then
+    set -x
+    gh $ghArguments
+    { set +x; } 2>/dev/null
   else
-    gh $@
+    gh $ghArguments
   fi
 }
 
