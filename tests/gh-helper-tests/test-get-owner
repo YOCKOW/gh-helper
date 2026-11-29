@@ -1,0 +1,14 @@
+#!/usr/bin/env zsh
+
+################################################################################
+# test-get-owner
+#   © 2026 YOCKOW.
+#     Licensed under MIT License.
+#     See "LICENSE.txt" for more information.
+################################################################################
+
+set -u
+
+declare -r ownerName="$(gh-helper get-owner)"
+
+SSTAssertStringMatch "${(U)ownerName}" YOCKOW -l ${(%):-%I}
