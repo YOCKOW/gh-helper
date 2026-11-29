@@ -2,6 +2,38 @@
 
 It's a tool that supports `gh` cli. Note that it is expected that this tool is used in GitHub Actions.
 
+## How to install?
+
+1. Clone this repository: `git clone https://github.com/YOCKOW/gh-helper.git`
+2. Add `/path/to/repository/gh-helper/bin` to `PATH` environment variable.
+
+### Alternative
+
+- Copy `./bin/gh-helper` into one of your `PATH` directories.
+
+
+## Tools
+
+You can invoke subcommands through `gh-helper`:
+
+```console
+gh-helper <subcommand> [options]
+```
+
+
+### `get-owner`
+
+Show owner's name of the repository.
+
+Sample command:
+
+```console
+gh-helper get-owner
+```
+
+Output Example: `YOCKOW`
+
+
 
 # Requirements
 

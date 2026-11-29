@@ -20,6 +20,7 @@ declare -A commonParsedArguments=(
   [verbose]="false"
 )
 declare -r -A subcommands=(
+  [get-owner]="Show owner's name of the repository."
   [pass]='All arguments are passed to `gh`.'
   [view-help]='View this message.'
 )
@@ -158,6 +159,10 @@ function viewHelp() {
 
 # Subcommands
 ################################################################################
+
+function get-owner() {
+  pass repo view --json owner --jq .owner.login
+}
 
 function pass() {
   local -A localParsedArguments=()
