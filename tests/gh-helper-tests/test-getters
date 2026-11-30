@@ -14,3 +14,6 @@ SSTAssertStringMatch "${(U)ownerName}" YOCKOW -l ${(%):-%I}
 
 declare -r repoName="$(gh-helper get-repo-name)"
 SSTAssertStringMatch "${(L)repoName}" gh-helper -l ${(%):-%I}
+
+declare -r ownerAndRepoName="$(gh-helper get-owner-and-repo-name)"
+SSTAssertStringMatch "${ownerAndRepoName}" "${ownerName}/${repoName}" -l ${(%):-%I}

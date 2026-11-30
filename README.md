@@ -34,6 +34,19 @@ gh-helper get-owner
 Output Example: `YOCKOW`
 
 
+### `get-owner-and-repo-name`
+
+Show owner's name and the name of the repository.
+
+Sample command:
+
+```console
+gh-helper get-owner-and-repo-name
+```
+
+Output Example: `YOCKOW/gh-helper`
+
+
 ### `get-repo-name`
 
 Show the name of the repository.

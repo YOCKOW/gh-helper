@@ -21,6 +21,8 @@ declare -A commonParsedArguments=(
 )
 declare -r -A subcommands=(
   [get-owner]="Show owner's name of the repository."
+  [get-owner-and-repo-name]="Show owner's name and the name of the repository.
+                             Example: YOCKOW/gh-helper"
   [get-repo-name]="Show the name of the repository."
   [pass]='All arguments are passed to `gh`.'
   [view-help]='View this message.'
@@ -160,8 +162,12 @@ function viewHelp() {
 
 function viewSubcommandHelp() {
   local -r subcommandNameForHelp="$1"
+  local line
+  
   echo "[OVERVIEW]"
-  echo "${subcommands[$subcommandNameForHelp]}"
+  for line in ${(ps:\n:)subcommands[$subcommandNameForHelp]}; do
+      echo "${=${=line}}"
+  done
   echo
   viewCommonOptions
 }
@@ -176,6 +182,15 @@ function get-owner() {
   fi
 
   pass repo view --json owner --jq .owner.login
+}
+
+function get-owner-and-repo-name() {
+  if shouldViewHelp; then
+    viewSubcommandHelp get-owner-and-repo-name
+    return 0
+  fi
+
+  pass repo view --json nameWithOwner --jq .nameWithOwner
 }
 
 function get-repo-name() {
