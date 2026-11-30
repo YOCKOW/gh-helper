@@ -21,6 +21,7 @@ declare -A commonParsedArguments=(
 )
 declare -r -A subcommands=(
   [get-owner]="Show owner's name of the repository."
+  [get-repo-name]="Show the name of the repository."
   [pass]='All arguments are passed to `gh`.'
   [view-help]='View this message.'
 )
@@ -157,11 +158,33 @@ function viewHelp() {
   viewCommonOptions
 }
 
+function viewSubcommandHelp() {
+  local -r subcommandNameForHelp="$1"
+  echo "[OVERVIEW]"
+  echo "${subcommands[$subcommandNameForHelp]}"
+  echo
+  viewCommonOptions
+}
+
 # Subcommands
 ################################################################################
 
 function get-owner() {
+  if shouldViewHelp; then
+    viewSubcommandHelp get-owner
+    return 0
+  fi
+
   pass repo view --json owner --jq .owner.login
+}
+
+function get-repo-name() {
+  if shouldViewHelp; then
+    viewSubcommandHelp get-repo-name
+    return 0
+  fi
+
+  pass repo view --json name --jq .name
 }
 
 function pass() {
