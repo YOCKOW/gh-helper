@@ -20,6 +20,9 @@ declare -A commonParsedArguments=(
   [verbose]="false"
 )
 declare -r -A subcommands=(
+  [commit-is-verified]="
+    View the boolean value (true or false) which indicates whether or not the commit is verified.
+    Commit hash must be passed as an command argument."
   [get-owner]="Show owner's name of the repository."
   [get-owner-and-repo-name]="Show owner's name and the name of the repository.
                              Example: YOCKOW/gh-helper"
@@ -131,7 +134,7 @@ function requireCommand() {
 }
 
 function viewCommonOptions() {
-  echo "[COMMON OPTIONS]"
+  echo "[Common Options]"
   echo "    -R, --repo <string>:"
   echo "        Another repository using the [HOST/]OWNER/REPO format. (Default: none)"
   echo
@@ -139,14 +142,14 @@ function viewCommonOptions() {
 
 
 function viewHelp() {
-  echo "[OVERVIEW]"
+  echo "[Overview]"
   echo "Helper tool for gh cli."
   echo
-  echo "[SYNTAX]"
+  echo "[Syntax]"
   echo "$commandName <subcommand> [options]"
   echo
 
-  echo "[SUBCOMMANDS]"
+  echo "[Subcommands]"
   local sub
   local line
   for sub in ${(@ok)subcommands}; do
@@ -163,8 +166,8 @@ function viewHelp() {
 function viewSubcommandHelp() {
   local -r subcommandNameForHelp="$1"
   local line
-  
-  echo "[OVERVIEW]"
+
+  echo "[Overview]"
   for line in ${(ps:\n:)subcommands[$subcommandNameForHelp]}; do
       echo "${=${=line}}"
   done
@@ -174,6 +177,63 @@ function viewSubcommandHelp() {
 
 # Subcommands
 ################################################################################
+
+function commit-is-verified() {
+  if shouldViewHelp; then
+    viewSubcommandHelp commit-is-verified
+    cat <<_COMMIT_IS_VERIFIED_HELP_
+[Options]
+    --exit-code:
+        The program exits with 0 if the commit is verified.
+        Othewise, it exits with 1.
+
+[Examples]
+    $commandName commit-is-verified d168f37
+    $commandName commit-is-verified --repo YOCKOW/gh-helper d168f37
+    $commandName commit-is-verified d168f37 --exit-code
+
+_COMMIT_IS_VERIFIED_HELP_
+    return 0
+  fi
+
+  local -A localParsedArguments=()
+  zparseopts -D -E -M -A localParsedArguments -- \
+    -exit-code
+
+  if [[ ${#@[@]} -lt 1 ]]; then
+    fatalError "Missing commit hash."
+  elif [[ ${#@[@]} -gt 1 ]]; then
+    fatalError "Too many arguments."
+  fi
+
+  local -r commitHash="$1"
+  if ! [[ "$commitHash" =~ ^[0-9A-Fa-f]+$ ]]; then
+    fatalError "Invalid commit hash (SHA): ${commitHash}"
+  fi
+
+  local withExitCode="false"
+  if [[ -n "${localParsedArguments[(i)--exit-code]}" ]]; then
+    withExitCode="true"
+  fi
+
+  local specifiedRepository="${commonParsedArguments[repository]}"
+  if [[ -z "$specifiedRepository" ]]; then
+    specifiedRepository="$(get-owner-and-repo-name)"
+  fi
+
+  local theResult="false"
+  theResult="$(pass api "/repos/${specifiedRepository}/commits/${commitHash}" --jq '.commit.verification.verified')"
+
+  if isTrue "$theResult"; then
+    echo "true"
+    return 0
+  else
+    echo "false"
+    if isTrue "$withExitCode"; then
+      return 1
+    fi
+  fi
+}
 
 function get-owner() {
   if shouldViewHelp; then
@@ -216,7 +276,7 @@ function pass() {
   fi
 
   local -a ghArguments=($@)
-  if [[ -n "$specifiedRepository" ]]; then
+  if [[ -n "$specifiedRepository" ]] && [[ "${ghArguments[1]:-}" != "api" ]]; then
     ghArguments=(--repo "${specifiedRepository}" $ghArguments)
   fi
   if shouldViewHelp; then

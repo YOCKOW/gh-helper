@@ -20,6 +20,26 @@ You can invoke subcommands through `gh-helper`:
 gh-helper <subcommand> [options]
 ```
 
+You can see help messages:
+
+```console
+gh-helper --help
+gh-helpre <subcommand> --help
+```
+
+
+### `commit-is-verified`
+
+View the boolean value (true or false) which indicates whether or not the commit is verified.
+
+Sample command:
+
+```console
+gh-helper commit-is-verified --repo YOCKOW/gh-helper d168f37
+```
+
+Output Example: `true`
+
 
 ### `get-owner`
 

@@ -1,0 +1,23 @@
+#!/usr/bin/env zsh
+
+################################################################################
+# test-commit-is-verified
+#   © 2026 YOCKOW.
+#     Licensed under MIT License.
+#     See "LICENSE.txt" for more information.
+################################################################################
+
+set -u
+
+declare theResult
+
+theResult="$(gh-helper commit-is-verified --repo YOCKOW/gh-helper d168f37)"
+SSTAssertStringMatch "$theResult" 'true' -l ${(%):-%I}
+
+theResult="$(gh-helper commit-is-verified --repo YOCKOW/SwiftPackageHelperTools 0482eba7157a3d0e1095a09c7dd8d5a079ce33e8)"
+SSTAssertStringMatch "$theResult" 'false' -l ${(%):-%I}
+
+gh-helper commit-is-verified --exit-code --repo YOCKOW/SwiftPackageHelperTools 0482eba >/dev/null
+if [[ $? -eq 0 ]]; then
+  SSTFailed "Unexpected exit code." -l $(( ${(%):-%I} - 2 ))
+fi
