@@ -15,6 +15,15 @@ declare -r remoteName=$(git config --get "branch.${originalBranchName}.remote")
 declare -r testBranchName="test-create-verified-commit-${uuidString}"
 declare -r testFilename="test-${uuidString}.txt"
 
+if [[ -v GITHUB_ACTION ]]; then
+  declare -r ghUserJSON="$(gh api user)"
+  declare -r ghUserName="$(echo "$ghUserJSON" | jq -r .name)"
+  declare -r ghUserLoginName="$(echo "$ghUserJSON" | jq -r .login)"
+  declare -r ghUserID="$(echo "$ghUserJSON" | jq -r .id)"
+  git config --local user.name "${ghUserName}[bot]"
+  git config --local user.email "${ghUserID}+${ghUserLoginName}[bot]@users.noreply.github.com"
+fi
+
 cd "$REPO_ROOT"
 echo "$uuidString" >"$testFilename"
 git add "$testFilename"
