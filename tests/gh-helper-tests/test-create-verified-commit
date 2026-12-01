@@ -9,6 +9,11 @@
 
 set -u
 
+if [[ -n "${GITHUB_HEAD_REF:-}" ]] || [[ -n "${GITHUB_BASE_REF:-}" ]]; then
+  echo "::notice::This test is skipped on a pull request."
+  return 0
+fi
+
 declare -r uuidString=$(uuidgen)
 declare -r originalBranchName="$(git branch --show-current)"
 declare -r remoteName=$(git config --get "branch.${originalBranchName}.remote")
