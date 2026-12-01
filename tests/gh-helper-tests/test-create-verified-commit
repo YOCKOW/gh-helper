@@ -1,0 +1,51 @@
+#!/usr/bin/env zsh
+
+################################################################################
+# test-create-verified-commit
+#   © 2026 YOCKOW.
+#     Licensed under MIT License.
+#     See "LICENSE.txt" for more information.
+################################################################################
+
+set -u
+
+if [[ -n "${GITHUB_HEAD_REF:-}" ]] || [[ -n "${GITHUB_BASE_REF:-}" ]]; then
+  echo "::notice::This test is skipped on a pull request."
+  return 0
+fi
+
+declare -r uuidString=$(uuidgen)
+declare -r originalBranchName="$(git branch --show-current)"
+declare -r remoteName=$(git config --get "branch.${originalBranchName}.remote")
+declare -r testBranchName="test-create-verified-commit-${uuidString}"
+declare -r testFilename="test-${uuidString}.txt"
+
+if [[ -v GITHUB_ACTION ]]; then
+  declare -r ghUserJSON="$(gh api user)"
+  declare -r ghUserName="$(echo "$ghUserJSON" | jq -r .name)"
+  declare -r ghUserLoginName="$(echo "$ghUserJSON" | jq -r .login)"
+  declare -r ghUserID="$(echo "$ghUserJSON" | jq -r .id)"
+  git config --local user.name "${ghUserName}[bot]"
+  git config --local user.email "${ghUserID}+${ghUserLoginName}[bot]@users.noreply.github.com"
+fi
+
+cd "$REPO_ROOT"
+echo "$uuidString" >"$testFilename"
+git add "$testFilename"
+gh-helper create-verified-commit \
+  --verbose \
+  --branch "$testBranchName" \
+  --remote "$remoteName" \
+  --message "Create verified commit."$'\n\n'"Test ID: ${uuidString}"
+
+SSTAssertStringEqual "$(git branch --show-current)" "$testBranchName"  -l ${(%):-%I}
+
+declare -r currentCommitHash="$(git show --format='%H' --no-patch)"
+SSTAssertStringEqual "$(gh-helper commit-is-verified "$currentCommitHash")" 'true'  -l ${(%):-%I}
+
+git checkout "$originalBranchName"
+git branch -D "$testBranchName"
+gh api \
+  "repos/$(gh-helper get-owner-and-repo-name)/git/refs/heads/${testBranchName}" \
+  --method DELETE
+
