@@ -17,3 +17,4 @@ local -r helperBinDir="${repoDir}/bin"
 PATH="${helperBinDir}:$PATH"
 
 SSTExport PATH "$PATH"
+SSTExport REPO_ROOT "$repoDir"

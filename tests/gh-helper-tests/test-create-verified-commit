@@ -1,0 +1,36 @@
+#!/usr/bin/env zsh
+
+################################################################################
+# test-create-verified-commit
+#   © 2026 YOCKOW.
+#     Licensed under MIT License.
+#     See "LICENSE.txt" for more information.
+################################################################################
+
+set -u
+
+declare -r uuidString=$(uuidgen)
+declare -r originalBranchName="$(git branch --show-current)"
+declare -r remoteName=$(git config --get "branch.${originalBranchName}.remote")
+declare -r testBranchName="test-create-verified-commit-${uuidString}"
+declare -r testFilename="test-${uuidString}.txt"
+
+cd "$REPO_ROOT"
+echo "$uuidString" >"$testFilename"
+git add "$testFilename"
+gh-helper create-verified-commit \
+  --branch "$testBranchName" \
+  --remote "$remoteName" \
+  --message "Create verified commit."$'\n\n'"Test ID: ${uuidString}"
+
+SSTAssertStringEqual "$(git branch --show-current)" "$testBranchName"  -l ${(%):-%I}
+
+declare -r currentCommitHash="$(git show --format='%H' --no-patch)"
+SSTAssertStringEqual "$(gh-helper commit-is-verified "$currentCommitHash")" 'true'  -l ${(%):-%I}
+
+git checkout "$originalBranchName"
+git branch -D "$testBranchName"
+gh api \
+  "repos/$(gh-helper get-owner-and-repo-name)/git/refs/heads/${testBranchName}" \
+  --method DELETE
+
