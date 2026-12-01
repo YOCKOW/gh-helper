@@ -23,6 +23,10 @@ declare -r -A subcommands=(
   [commit-is-verified]="
     View the boolean value (true or false) which indicates whether or not the commit is verified.
     Commit hash must be passed as an command argument."
+  [create-verified-commit]="
+    Commit the staged changes and push them to GitHub server which will be verified.
+    This may be useful for bots to create verified commits without using certificates.
+    If you can create signed commits using a certificate as usual, this command is not necessary."
   [get-owner]="Show owner's name of the repository."
   [get-owner-and-repo-name]="Show owner's name and the name of the repository.
                              Example: YOCKOW/gh-helper"
@@ -175,6 +179,38 @@ function viewSubcommandHelp() {
   viewCommonOptions
 }
 
+function branchExists() {
+  requireCommand git
+
+  local -r branchName="$1"
+  if git branch --contains "$branchName" >/dev/null 2>/dev/null; then
+    return 0
+  fi
+  return 1
+}
+
+function _gh() {
+  local -r -a ghArguments=($@)
+  if isVerbose; then
+    set -x
+    gh $ghArguments
+    { set +x; } 2>/dev/null
+  else
+    gh $ghArguments
+  fi
+}
+
+function _git() {
+  local -r -a gitArguments=($@)
+  if isVerbose; then
+    set -x
+    git $gitArguments
+    { set +x; } 2>/dev/null
+  else
+    git $gitArguments
+  fi
+}
+
 # Subcommands
 ################################################################################
 
@@ -235,6 +271,167 @@ _COMMIT_IS_VERIFIED_HELP_
   fi
 }
 
+function create-verified-commit() {
+  # Procedure:
+  #   1. Create a local commit which may not be signed.
+  #   2. Push the commit to temporary ref.
+  #   3. Create a remote commit through GitHub API which can automatically sign the commit.
+  #   4. Clean up (post-processing).
+  #
+  # References:
+  #   https://qiita.com/ogukei/items/243a0786e46756faa9a8
+  #   https://github.com/renovatebot/renovate/blob/6942e2a6b439ead0a0c2d33b0aec37cca0701578/lib/util/git/index.ts#L1658-L1674
+
+  if shouldViewHelp; then
+    viewSubcommandHelp create-verified-commit
+    cat <<_CREATE_VERIFIED_COMMIT_HELP_
+[Options]
+    --add:
+        Add files to be staged before commit.
+        This option is equal to '-a' in \`git commit -a\`.
+    --allow-empty:
+        Enable to commit no files changed.
+    --branch <string>:
+        Specify branch name. This script checks out the branch after commit if necessary.
+    -m <string>, --message=<string>:
+        Commit message.
+    --remote=<string>:
+        Remote name. (Default: origin)
+
+[Examples]
+    $commandName create-verified-commit -m "Commit Message."
+    $commandName create-verified-commit --branch my-fancy-branch -m "My Fancy Commit."
+
+_CREATE_VERIFIED_COMMIT_HELP_
+    return 0
+  fi
+
+  requireCommand git
+
+  local -A localParsedArguments=()
+  zparseopts -D -E -M -A localParsedArguments -- \
+    -add \
+    -allow-empty \
+    -branch: \
+    m: -message:=m \
+    -remote:
+
+  local addFiles="false"
+  if [[ -n "${localParsedArguments[(i)--add]}" ]]; then
+    addFiles="true"
+  fi
+  verbosePrint "Add files before commit: $addFiles"
+
+  local allowEmpty="false"
+  if [[ -n "${localParsedArguments[(i)--allow-empty]}" ]]; then
+    allowEmpty="true"
+  fi
+  verbosePrint "Allow empty commit: $allowEmpty"
+
+  local -r currentBranchName="$(git branch --show-current)"
+  local branchName=""
+  if [[ -n "${localParsedArguments[(i)--branch]}" ]]; then
+    branchName="${localParsedArguments[--branch]#=}"
+  else
+    branchName="$currentBranchName"
+  fi
+  if [[ -z "$branchName" ]]; then
+    fatalError "No branch name was given nor detected."
+  fi
+  verbosePrint "Target branch name: $branchName (Current branch: $currentBranchName)"
+
+  if [[ "$branchName" != "$currentBranchName" ]] && branchExists "$branchName"; then
+    fatalError "Branch '${branchName}' is not a current branch and already exists."
+  fi
+
+  local -r jobUUID=$(uuidgen)
+  local -r tmpBranchName="gh-helper-tmp-${branchName}-${jobUUID}"
+  local -r tmpRef="refs/gh-helper-tmp/branches/${branchName}-${jobUUID}"
+
+  local commitMessage=""
+  if [[ -n "${localParsedArguments[(i)-m]}" ]]; then
+    commitMessage="${localParsedArguments[-m]#=}"
+  fi
+  if [[ -z "$commitMessage" ]]; then
+    fatalError "Missing commit message."
+  fi
+
+  local remoteName="origin"
+  if [[ -n "${localParsedArguments[(i)--remote]}" ]]; then
+    remoteName="${localParsedArguments[--remote]#=}"
+  fi
+  if [[ -z "$remoteName" ]]; then
+    fatalError "Missing remote name."
+  fi
+  if ! git remote get-url "$remoteName" >/dev/null 2>/dev/null; then
+    fatalError "No remote '${remoteName}'."
+  fi
+
+  local specifiedRepository="${commonParsedArguments[repository]}"
+  if [[ -z "$specifiedRepository" ]]; then
+    specifiedRepository="$(get-owner-and-repo-name)"
+  fi
+
+  # pre-check
+  if ! isTrue "$allowEmpty"; then
+    if isTrue "$addFiles"; then
+      if git diff --exit-code; then
+        fatalError "No changed files."
+      fi
+    else
+      if git diff --exit-code --staged; then
+        fatalError "No changed files."
+      fi
+    fi
+  fi
+
+  local -a gitCommitArguments=(commit)
+  if isTrue "$addFiles"; then
+    gitCommitArguments=($gitCommitArguments --all)
+  fi
+  if isTrue "$allowEmpty"; then
+    gitCommitArguments=($gitCommitArguments --allow-emtpy)
+  fi
+  gitCommitArguments=($gitCommitArguments "--message=$commitMessage")
+
+  if [[ "$branchName" != "$currentBranch" ]]; then
+    _git branch "$branchName"
+  fi
+  _git checkout -b "$tmpBranchName"
+  _git commit $gitCommitArguments
+
+  local -r latestCommitHash=$(git rev-parse "$tmpBranchName")
+  local -r treeHash=$(git rev-parse "${tmpBranchName}^{tree}")
+  local -r parentHash=$(git rev-parse "${tmpBranchName}^")
+
+  _git update-ref "$tmpRef" "$latestCommitHash"
+  _git push "$remoteName" --force "$tmpRef"
+
+  local -r newCommitHash=$(
+    _gh api "repos/${specifiedRepository}/git/commits" \
+      -f "message=${commitMessage}" \
+      -f "tree=${treeHash}" \
+      -F "parents[]=${parentHash}" \
+      --jq '.sha'
+  )
+  if ! [[ "$newCommitHash" =~ ^[0-9A-Fa-f]+$ ]]; then
+    fatalError "Unexpected commit haash. (The latest commit hash is ${latestCommit}; Received commit hash is ${newCommitHash}.)"
+  fi
+
+  _gh api "repos/${specifiedRepository}/git/refs" \
+    -f ref="refs/heads/${$branchName}" \
+    -f sha="${newCommitHash}" \
+    -F "force=true"
+
+  _git fetch "${remoteName}"
+  _git checkout "${remoteName}/${branchName}"
+  _git push . "HEAD:${branchName}"
+  _git checkout "$branchName"
+  _git push "$remoteName" --delete "$tmpRef"
+  _git branch -D "$tmpBranchName"
+  _git update-ref -d "$tmpRef"
+}
+
 function get-owner() {
   if shouldViewHelp; then
     viewSubcommandHelp get-owner
@@ -283,14 +480,7 @@ function pass() {
     ghArguments=($ghArguments --help)
   fi
 
-
-  if isVerbose; then
-    set -x
-    gh $ghArguments
-    { set +x; } 2>/dev/null
-  else
-    gh $ghArguments
-  fi
+  _gh $ghArguments
 }
 
 function view-help() {

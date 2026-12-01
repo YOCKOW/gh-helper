@@ -41,6 +41,19 @@ gh-helper commit-is-verified --repo YOCKOW/gh-helper d168f37
 Output Example: `true`
 
 
+### `create-verified-commit`
+
+Commit the staged changes and push them to GitHub server which will be verified.
+This may be useful for bots to create verified commits without using certificates.
+If you can create signed commits using a certificate as usual, this command is not necessary."
+
+Sample command:
+
+```console
+gh-helper create-verified-commit --branch my-fancy-branch -m "My Fancy Commit."
+```
+
+
 ### `get-owner`
 
 Show owner's name of the repository.
