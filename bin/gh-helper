@@ -385,7 +385,7 @@ _CREATE_VERIFIED_COMMIT_HELP_
     fi
   fi
 
-  local -a gitCommitArguments=(commit)
+  local -a gitCommitArguments=()
   if isTrue "$addFiles"; then
     gitCommitArguments=($gitCommitArguments --all)
   fi
@@ -394,7 +394,7 @@ _CREATE_VERIFIED_COMMIT_HELP_
   fi
   gitCommitArguments=($gitCommitArguments "--message=$commitMessage")
 
-  if [[ "$branchName" != "$currentBranch" ]]; then
+  if [[ "$branchName" != "$currentBranchName" ]]; then
     _git branch "$branchName"
   fi
   _git checkout -b "$tmpBranchName"
@@ -419,9 +419,10 @@ _CREATE_VERIFIED_COMMIT_HELP_
   fi
 
   _gh api "repos/${specifiedRepository}/git/refs" \
-    -f ref="refs/heads/${$branchName}" \
-    -f sha="${newCommitHash}" \
-    -F "force=true"
+    -f "ref=refs/heads/${branchName}" \
+    -f "sha=${newCommitHash}" \
+    -F "force=true" \
+    --jq .object.sha
 
   _git fetch "${remoteName}"
   _git checkout "${remoteName}/${branchName}"
