@@ -31,6 +31,9 @@ declare -r -A subcommands=(
   [get-owner-and-repo-name]="Show owner's name and the name of the repository.
                              Example: YOCKOW/gh-helper"
   [get-repo-name]="Show the name of the repository."
+  [merge-pr]="
+    Merge pull request after all status checks pass.
+    This may be useful if the repository in question can't enable auto-merge."
   [pass]='All arguments are passed to `gh`.'
   [view-help]='View this message.'
 )
@@ -112,6 +115,21 @@ function isVerbose() {
   return 1
 }
 
+function isDarwin() {
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    function isDarwin() {
+      return 0
+    }
+    return 0
+  else
+    function isDarwin() {
+      return 1
+    }
+    return 1
+  fi
+}
+
+
 function shouldViewHelp() {
   if isTrue "${commonParsedArguments[help]}"; then
     return 0
@@ -187,6 +205,48 @@ function branchExists() {
     return 0
   fi
   return 1
+}
+
+function dateToUNIXTime() {
+  local dateString="$1"
+  if isDarwin; then
+    if [[ "$dateString" =~ Z$ ]]; then
+      dateString="${dateString%Z}+0000"
+    fi
+    date -j -f '%Y-%m-%dT%H:%M:%S%z' "$dateString" +%s
+  else
+    date -d "$dateString" +%s
+  fi
+}
+
+function secondsToReadable() {
+  local -i seconds=$1
+
+  if [[ $seconds -lt 60 ]]; then
+    echo $seconds seconds
+    return 0
+  fi
+
+  local -i minutes=$(( $seconds / 60 ))
+  seconds=$(( $seconds % 60 ))
+
+  if [[ $minutes -lt 60 ]]; then
+    echo $minutes minutes $seconds seconds
+    return 0
+  fi
+
+  local -i hours=$(( $minutes / 60 ))
+  minutes=$(( $minutes % 60 ))
+
+  if [[ $hours -lt 24 ]]; then
+    echo $hours hours $minutes minutes $seconds seconds
+    return 0
+  fi
+
+  local -i days=$((  $hours / 24 ))
+  hours=$(( $hours % 24 ))
+
+  echo $days days $hours hours $minutes minutes $seconds seconds
 }
 
 function _gh() {
@@ -458,6 +518,331 @@ function get-repo-name() {
   fi
 
   pass repo view --json name --jq .name
+}
+
+function merge-pr() {
+  if shouldViewHelp; then
+    viewSubcommandHelp merge-pr
+    cat <<_MERGE_PR_HELP_
+[Options]
+    --cancel-as-success:
+        Regards "cancel" state as a success. (Default: false)
+    --disable-double-check:
+        As default, the script checks the final results two times
+        because some new tests may start after a while.
+        This option disables such double-check.
+    --dry-run:
+        Just checks the results and the branch won't be merged. (Default: false)
+    --fail-fast:
+        Exits early when some checks fail or cancel.
+    --interval <seconds>:
+        A fixed wait time interval for checking whether the checks have passed.
+        (Default: 10; Min.: 10)
+    --skip-as-failure:
+        Regards "skip" state as a failure. (Default: false)
+    --timeout <seconds>:
+        Exits with non-zero code after the specified number of seconds have elapsed.
+        (Default: 7200)
+
+[Options for \`gh pr merge <PR>\`]
+    You can pass arguments for \`gh pr merge <PR>\` after \`--\`(so-called double-dash).
+
+[Examples]
+    $commandName merge-pr 32
+    $commandName merge-pr https://github.com/owner/repo/pull/45 --fail-fast -- --squash
+
+_MERGE_PR_HELP_
+    return 0
+  fi
+
+  ## Parse Arguments
+
+  local -a originalArguments=($@)
+  local -a thisArguments=($originalArguments)
+  local -r -i indexOfDoubleDash=${originalArguments[(ie)--]}
+  local -a ghPRMergeArguments=()
+  if [[ $indexOfDoubleDash -le ${#originalArguments[@]} ]]; then
+    thisArguments=(${originalArguments[1, $(( $indexOfDoubleDash - 1 ))]})
+    ghPRMergeArguments=(${originalArguments[$(( $indexOfDoubleDash + 1 )), -1]})
+  fi
+
+  verbosePrint "Arguments for this subcommand: ${(j: :)thisArguments}"
+  verbosePrint "Arguments for \`gh pr merge <PR>\`: ${(j: :)ghPRMergeArguments}"
+
+  set -- $thisArguments
+
+  local -A localParsedArguments=()
+  zparseopts -D -E -M -A localParsedArguments -- \
+    -cancel-as-success \
+    -disable-double-check \
+    -dry-run \
+    -fail-fast \
+    -interval: \
+    -skip-as-failure \
+    -timeout:
+
+  local cancelAsSuccess="false"
+  if [[ -n "${localParsedArguments[(i)--cancel-as-success]}" ]]; then
+    cancelAsSuccess="true"
+  fi
+  verbosePrint "Cancel as success: $cancelAsSuccess"
+
+  local doubleCheck="true"
+  if [[ -n "${localParsedArguments[(i)--disable-double-check]}" ]]; then
+    doubleCheck="false"
+  fi
+  verbosePrint "Double check: $doubleCheck"
+
+  local dryRun="false"
+  if [[ -n "${localParsedArguments[(i)--dry-run]}" ]]; then
+    dryRun="true"
+  fi
+  verbosePrint "Dry run: $dryRun"
+
+  local failFast="false"
+  if [[ -n "${localParsedArguments[(i)--fail-fast]}" ]]; then
+    failFast="true"
+  fi
+  verbosePrint "Fail fast: $failFast"
+
+  local -i intervalSeconds=10
+  if [[ -n "${localParsedArguments[(i)--interval]}" ]]; then
+    intervalSeconds=$(( 0 + "${localParsedArguments[--interval]#=}" ))
+    if [[ $intervalSeconds -lt 10 ]]; then
+      intervalSeconds=10
+    fi
+  fi
+  verbosePrint "Interval: $(secondsToReadable $intervalSeconds)"
+
+  local skipAsFailure="false"
+  if [[ -n "${localParsedArguments[(i)--skip-as-failure]}" ]]; then
+    skipAsFailure="true"
+  fi
+  verbosePrint "Skip as failure: $skipAsFailure"
+
+  local -i timeoutSeconds=7200
+  if [[ -n "${localParsedArguments[(i)--timeout]}" ]]; then
+    timeoutSeconds=$(( 0 + "${localParsedArguments[--timeout]#=}" ))
+  fi
+  verbosePrint "Timeout: $(secondsToReadable $timeoutSeconds)"
+
+  local prID=""
+  if [[ ${#@[@]} -lt 1 ]]; then
+    fatalError "Missing PR identifier (URL, number, or branch)."
+  elif [[ ${#@[@]} -gt 1 ]]; then
+    fatalError "Too many arguments."
+  else
+    prID="$1"
+  fi
+  verbosePrint "Target PR: ${prID}"
+
+  local updatedTimeDescriptionOfPR=""
+  updatedTimeDescriptionOfPR="$(gh pr view "$prID" --json updatedAt --jq .updatedAt)"
+
+  if [[ -z "$updatedTimeDescriptionOfPR" ]]; then
+    fatalError "Can't find PR for ${prID}."
+  fi
+  local -i -r updatedTimeOfPR=$(dateToUNIXTime "$updatedTimeDescriptionOfPR")
+  local -i -r timeSinceLastUpdate=$(( $(date +%s) - $updatedTimeOfPR ))
+  verbosePrint "$(secondsToReadable $timeSinceLastUpdate) have passed since the PR was updated."
+  if [[ $timeSinceLastUpdate -lt 10 ]]; then
+    verbosePrint "Waiting for a while because the PR is too fresh..."
+    sleep $(( 10 - $timeSinceLastUpdate ))
+  fi
+
+  if ! gh pr checks "$prID" --json bucket >/dev/null 2>/dev/null; then
+    fatalError "No checks for ${prID}."
+  fi
+
+  ## End of "Parse Arguments"
+
+  local -i numberOfTrials=0
+
+  # We don't use `--watch` to view custom results.
+
+  # Return codes (Using bitwise or)
+  #   0b0000: All checks have passed.
+  #   0b0001: Some checks have skipped.
+  #   0b0010: Some checks have failed.
+  #   0b0100: Some checks have canceled.
+  #   0b1000: Some checks are pending.
+  #   0x80: Unexpected error
+  local -r -A returnCodeBit=(
+    [pass]=0
+    [skipping]=$(( 0b0001 ))
+    [fail]=$((     0b0010 ))
+    [cancel]=$((   0b0100 ))
+    [pending]=$((  0b1000 ))
+    [unexpected]=$(( 0x80 ))
+  )
+  function __all-passed() { [[ $1 -eq 0 ]] }
+  function __some-skipped() { [[ $(( $1 & $returnCodeBit[skipping] )) -ne 0 ]] }
+  function __some-failed() { [[ $(( $1 & $returnCodeBit[fail] )) -ne 0 ]] }
+  function __some-canceled() { [[ $(( $1 & $returnCodeBit[cancel] )) -ne 0 ]] }
+  function __some-pending() { [[ $(( $1 & $returnCodeBit[pending] )) -ne 0 ]] }
+  function __unexpected-error-occurred() { [[ $(( $1 & $returnCodeBit[unexpected] )) -ne 0 ]] }
+
+  # success, failure, or pending
+  function __conclude() {
+    [[ "${1:-}" =~ ^[0-9]+$ ]] || assertionFailed "Not an integer?!" ${(%):-%I}
+
+    local -i -r theCode="$1"
+
+    if __all-passed $theCode; then
+      echo success
+      return 0
+    fi
+
+    if ! isTrue "$failFast" && __some-pending $theCode; then
+      echo pending
+      return 0
+    fi
+
+    # From here, fail-fast is `true`, or there're no pending checks.
+    # That is, at least one failure lets us exit.
+    if __some-skipped $theCode && isTrue "$skipAsFailure"; then
+      echo failure
+    elif __some-failed $theCode; then
+      echo failure
+    elif __some-canceled $theCode && ! isTrue "$cancelAsSuccess"; then
+      echo failure
+    elif __unexpected-error-occurred $theCode; then
+      echo failure
+    else
+      # No failures...
+      if __some-pending $theCode; then
+        echo pending
+      else
+        echo success
+      fi
+    fi
+  }
+
+  function __view-pr-checks-brief-stat() {
+    local -r prID="$1"
+    local -A buckets=(
+      [pass]=0
+      [skipping]=0
+      [fail]=0
+      [cancel]=0
+      [pending]=0
+    )
+    local -i totalCount=0
+    local -r bucketListString=$(gh pr checks "$prID" --json bucket --jq '.[].bucket')
+    local aBucket=""
+    local returnCode=0
+    for aBucket in ${(f)bucketListString}; do
+      totalCount=$(( $totalCount + 1 ))
+      case "$aBucket" in
+      pass | skipping | fail | cancel | pending)
+        buckets[$aBucket]=$(( $buckets[$aBucket] + 1 ))
+        returnCode=$(( $returnCode | $returnCodeBit[$aBucket] ))
+      ;;
+      *)
+        printError "Unexpected status(bucket) for check #${totalCount}: $aBucket"
+        returnCode=$(( $returnCode | $returnCodeBit[unexpected] ))
+      ;;
+      esac
+    done
+
+    local -a resultDescriptions=()
+    for aBucket in pass skipping fail cancel pending; do
+      resultDescriptions=($resultDescriptions "$aBucket ${buckets[$aBucket]}")
+    done
+    tput cr el && \
+    printf '[%s] Fetch#%d : %s (Total %d)' \
+      "$(date '+%Y-%m-%d %H:%M:%S (%Z)')" \
+      $numberOfTrials \
+      "${(j:, :)resultDescriptions}" \
+      $totalCount
+
+    return $returnCode
+  }
+
+  local -i -r startTime=$(( 0 + $(date +%s) ))
+  local -i viewStatReturn=255
+  local previousConclusion="none"
+  local conclusion=""
+  local shouldBreakLoop="false"
+  local -i timeNow=0
+  local -i elapsedTime=0
+  while true; do
+    numberOfTrials=$(( $numberOfTrials + 1 ))
+
+    set +e
+    __view-pr-checks-brief-stat "$prID"
+    viewStatReturn=$?
+    set -e
+    # newline if verbose.
+    if isVerbose; then; echo >&2; fi
+
+    conclusion=$(__conclude $viewStatReturn)
+    case "$conclusion" in
+    success)
+      if isTrue "$doubleCheck"; then
+        if [[ "$previousConclusion" = "success" ]]; then
+          shouldBreakLoop="true"
+        else
+          verbosePrint "Double-check is required."
+        fi
+      else
+        shouldBreakLoop="true"
+      fi
+      previousConclusion="$conclusion"
+    ;;
+    failure)
+      shouldBreakLoop="true"
+    ;;
+    pending)
+      verbosePrint "Some checks are pending."
+      previousConclusion="$conclusion"
+    ;;
+    *)
+      # newline if not verbose
+      if ! isVerbose; then; echo >&2; fi
+      fatalError "Unexpected conclusion. ('${conclusion}' for code ${viewStatReturn})"
+    ;;
+    esac
+
+    if isTrue "$shouldBreakLoop"; then
+      # newline if not verbose
+      if ! isVerbose; then; echo >&2; fi
+      verbosePrint "Results concluded."
+      break
+    fi
+
+    timeNow=$(( 0 + $(date +%s) ))
+    elapsedTime=$(( $timeNow - $startTime ))
+    verbosePrint "$(secondsToReadable $elapsedTime) have elapsed..."
+    if [[ $elapsedTime -gt $timeoutSeconds ]]; then
+      # newline if not verbose
+      if ! isVerbose; then; echo >&2; fi
+      fatalError "Time out. ($(secondsToReadable $elapsedTime))"
+    fi
+
+    verbosePrint "Waiting for $(secondsToReadable $intervalSeconds)..."
+    sleep $intervalSeconds
+  done
+
+  verbosePrint "Conclusion: $conclusion"
+  case "$conclusion" in
+  success)
+    if isTrue "$dryRun"; then
+      verbosePrint "Checks have passed, but PR isn't merged because '--dry-run' is specified."
+    else
+      verbosePrint "Merging the PR..."
+      _gh pr merge "$prID" $ghPRMergeArguments
+    fi
+    return 0
+  ;;
+  failure)
+    verbosePrint "PR can't be merged because some checks failed."
+    return 1
+  ;;
+  *)
+    fatalError "Unexpected conclusion: ${conclusion}"
+  ;;
+  esac
 }
 
 function pass() {

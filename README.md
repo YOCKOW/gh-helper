@@ -93,6 +93,18 @@ gh-helper get-repo-name
 Output Example: `gh-helper`
 
 
+### `merge-pr`
+
+Merge pull request after all status checks pass.
+This may be useful if the repository in question can't enable auto-merge.
+
+Sample command:
+
+```console
+gh-helper merge-pr 32
+gh-helper merge-pr https://github.com/owner/repo/pull/45 --fail-fast -- --squash
+```
+
 
 # Requirements
 
