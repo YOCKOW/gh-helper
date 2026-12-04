@@ -566,6 +566,26 @@ _MERGE_PR_HELP_
     ghPRMergeArguments=(${originalArguments[$(( $indexOfDoubleDash + 1 )), -1]})
   fi
 
+  # If no merge method is specified, select `--merge`.
+  local -r -a availableMergeMethodOptions=(
+    -m  --merge
+    -r  --rebase
+    -s  --squash
+  )
+  local mergeMethodSpecified="false"
+  local aMergeMethodOption
+  for aMergeMethodOption in $availableMergeMethodOptions; do
+    if [[ ${ghPRMergeArguments[(Ie)$aMergeMethodOption]} -gt 0 ]]; then
+      verbosePrint "'${aMergeMethodOption}' is selected for merge method."
+      mergeMethodSpecified="true"
+      break
+    fi
+  done
+  if ! isTrue "$mergeMethodSpecified"; then
+    verbosePrint "'--merge' is used for merge method."
+    ghPRMergeArguments=($ghPRMergeArguments --merge)
+  fi
+
   verbosePrint "Arguments for this subcommand: ${(j: :)thisArguments}"
   verbosePrint "Arguments for \`gh pr merge <PR>\`: ${(j: :)ghPRMergeArguments}"
 
