@@ -271,63 +271,6 @@ function _git() {
   fi
 }
 
-#* Git subcommands which can take `--quiet` option.
-#*   (Only ones which may be needed in this script.)
-declare -r -a __gitQuietableSubcommands=(
-  branch
-  checkout
-  commit
-  diff
-  fetch
-  merge
-  pull
-  push
-)
-#* Git subcommands which can take `--verbose` option.
-#*   (Only ones which may be needed in this script.)
-declare -r -a __gitVerbosableSubcommands=(
-  branch
-  commit
-  fetch
-  merge
-  pull
-  push
-)
-#* Automatically add `--quiet` or `--verbose` option to the subcommand if possible.
-#* Standard output will be discarded if `isVerbose` is `false` and the subcommand can't take `--quiet` option.
-#* The first argument must be subcommand.
-function _git-auto-volume() {
-  [[ ${#@[@]} -gt 0 ]] || assertionFailed "Missing git subcommand?!" ${(%):-%I}
-
-  local -r gitSubcommand="$1"
-
-  local -a gitSubcommandArguments=()
-  local anArgument
-  for anArgument in ${@[1, -1]}; do
-    if [[ "$anArgument" = -q ]] || \
-       [[ "$anArgument" = --quiet ]] || \
-       [[ "$anArgument" = -v ]] || \
-       [[ "$anArgument" = --verbose ]]; then
-      continue
-    fi
-    gitSubcommandArguments=($gitSubcommandArguments $anArgument)
-  done
-
-  if ! isVerbose; then
-    if [[ ${__gitQuietableSubcommands[(Ie)$gitSubcommand]} -gt 0 ]]; then
-      _git "$gitSubcommand" --quiet $gitSubcommandArguments
-    else
-      _git "$gitSubcommand" $gitSubcommandArguments >/dev/null
-    fi
-  else
-    if [[ ${__gitVerbosableSubcommands[(Ie)$gitSubcommand]} -gt 0 ]]; then
-      _git "$gitSubcommand" --verbose $gitSubcommandArguments
-    else
-      _git "$gitSubcommand" $gitSubcommandArguments
-    fi
-  fi
-}
-
 # Subcommands
 ################################################################################
 
@@ -512,17 +455,17 @@ _CREATE_VERIFIED_COMMIT_HELP_
   gitCommitArguments=($gitCommitArguments "--message=$commitMessage")
 
   if [[ "$branchName" != "$currentBranchName" ]]; then
-    _git-auto-volume branch "$branchName"
+    _git branch "$branchName"
   fi
-  _git-auto-volume checkout -b "$tmpBranchName"
-  _git-auto-volume commit $gitCommitArguments
+  _git checkout -b "$tmpBranchName"
+  _git commit $gitCommitArguments
 
   local -r latestCommitHash=$(git rev-parse "$tmpBranchName")
   local -r treeHash=$(git rev-parse "${tmpBranchName}^{tree}")
   local -r parentHash=$(git rev-parse "${tmpBranchName}^")
 
-  _git-auto-volume update-ref "$tmpRef" "$latestCommitHash"
-  _git-auto-volume push "$remoteName" --force "$tmpRef"
+  _git update-ref "$tmpRef" "$latestCommitHash"
+  _git push "$remoteName" --force "$tmpRef"
 
   local -r newCommitHash=$(
     _gh api "repos/${specifiedRepository}/git/commits" \
@@ -541,13 +484,13 @@ _CREATE_VERIFIED_COMMIT_HELP_
     -F "force=true" \
     --jq .object.sha
 
-  _git-auto-volume fetch "${remoteName}"
-  _git-auto-volume checkout "${remoteName}/${branchName}"
-  _git-auto-volume push . "HEAD:${branchName}"
-  _git-auto-volume checkout "$branchName"
-  _git-auto-volume push "$remoteName" --delete "$tmpRef"
-  _git-auto-volume branch -D "$tmpBranchName"
-  _git-auto-volume update-ref -d "$tmpRef"
+  _git fetch "${remoteName}"
+  _git checkout "${remoteName}/${branchName}"
+  _git push . "HEAD:${branchName}"
+  _git checkout "$branchName"
+  _git push "$remoteName" --delete "$tmpRef"
+  _git branch -D "$tmpBranchName"
+  _git update-ref -d "$tmpRef"
 }
 
 function get-owner() {

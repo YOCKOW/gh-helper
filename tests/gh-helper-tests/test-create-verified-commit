@@ -33,6 +33,7 @@ cd "$REPO_ROOT"
 echo "$uuidString" >"$testFilename"
 git add "$testFilename"
 gh-helper create-verified-commit \
+  --verbose \
   --branch "$testBranchName" \
   --remote "$remoteName" \
   --message "Create verified commit."$'\n\n'"Test ID: ${uuidString}"
