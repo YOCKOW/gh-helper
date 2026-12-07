@@ -416,7 +416,7 @@ _CREATE_VERIFIED_COMMIT_HELP_
     fatalError "Missing commit message."
   fi
 
-  local remoteName="origin"
+  local remoteName="$(git config --get "branch.${currentBranchName}.remote")"
   if [[ -n "${localParsedArguments[(i)--remote]}" ]]; then
     remoteName="${localParsedArguments[--remote]#=}"
   fi
