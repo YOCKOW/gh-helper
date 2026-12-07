@@ -13,8 +13,16 @@ local -r helperTestsDir=$(cd "$(dirname "$0")" && pwd)
 local -r testsDir=$(dirname "$helperTestsDir")
 local -r repoDir=$(dirname "$testsDir")
 local -r helperBinDir="${repoDir}/bin"
+local -r runsOnGHPR=$({
+  if [[ -n "${GITHUB_HEAD_REF:-}" ]] || [[ -n "${GITHUB_BASE_REF:-}" ]]; then
+    echo "true"
+  else
+    echo "false"
+  fi
+})
 
 PATH="${helperBinDir}:$PATH"
 
 SSTExport PATH "$PATH"
 SSTExport REPO_ROOT "$repoDir"
+SSTExport RUNS_ON_GH_PR "$runsOnGHPR"

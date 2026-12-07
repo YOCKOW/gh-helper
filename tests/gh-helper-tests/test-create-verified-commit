@@ -9,7 +9,7 @@
 
 set -u
 
-if [[ -n "${GITHUB_HEAD_REF:-}" ]] || [[ -n "${GITHUB_BASE_REF:-}" ]]; then
+if [[ "${(L)RUNS_ON_GH_PR}" = "true" ]]; then
   echo "::notice::This test is skipped on a pull request."
   return 0
 fi
