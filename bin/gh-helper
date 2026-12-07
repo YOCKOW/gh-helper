@@ -478,11 +478,23 @@ _CREATE_VERIFIED_COMMIT_HELP_
     fatalError "Unexpected commit haash. (The latest commit hash is ${latestCommit}; Received commit hash is ${newCommitHash}.)"
   fi
 
-  _gh api "repos/${specifiedRepository}/git/refs" \
-    -f "ref=refs/heads/${branchName}" \
-    -f "sha=${newCommitHash}" \
-    -F "force=true" \
-    --jq .object.sha
+  local -r remoteNewRef="refs/heads/${branchName}"
+  if git ls-remote --exit-code "$remoteName" "$remoteNewRef" >/dev/null; then
+    _gh api \
+      --method PATCH \
+      "repos/${specifiedRepository}/git/${remoteNewRef}" \
+      -f "sha=${newCommitHash}" \
+      -F "force=true" \
+      --jq .object.sha
+  else
+    _gh api \
+      --method POST \
+      "repos/${specifiedRepository}/git/refs" \
+      -f "ref=${remoteNewRef}" \
+      -f "sha=${newCommitHash}" \
+      -F "force=true" \
+      --jq .object.sha
+  fi
 
   _git fetch --quiet "${remoteName}"
   _git checkout --quiet "${remoteName}/${branchName}"
