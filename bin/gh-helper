@@ -455,17 +455,17 @@ _CREATE_VERIFIED_COMMIT_HELP_
   gitCommitArguments=($gitCommitArguments "--message=$commitMessage")
 
   if [[ "$branchName" != "$currentBranchName" ]]; then
-    _git branch "$branchName"
+    _git branch --quiet "$branchName"
   fi
-  _git checkout -b "$tmpBranchName"
-  _git commit $gitCommitArguments
+  _git checkout --quiet -b "$tmpBranchName"
+  _git commit --quiet $gitCommitArguments
 
   local -r latestCommitHash=$(git rev-parse "$tmpBranchName")
   local -r treeHash=$(git rev-parse "${tmpBranchName}^{tree}")
   local -r parentHash=$(git rev-parse "${tmpBranchName}^")
 
   _git update-ref "$tmpRef" "$latestCommitHash"
-  _git push "$remoteName" --force "$tmpRef"
+  _git push --quiet "$remoteName" --force "$tmpRef"
 
   local -r newCommitHash=$(
     _gh api "repos/${specifiedRepository}/git/commits" \
@@ -484,12 +484,12 @@ _CREATE_VERIFIED_COMMIT_HELP_
     -F "force=true" \
     --jq .object.sha
 
-  _git fetch "${remoteName}"
-  _git checkout "${remoteName}/${branchName}"
-  _git push . "HEAD:${branchName}"
-  _git checkout "$branchName"
-  _git push "$remoteName" --delete "$tmpRef"
-  _git branch -D "$tmpBranchName"
+  _git fetch --quiet "${remoteName}"
+  _git checkout --quiet "${remoteName}/${branchName}"
+  _git push --quiet . "HEAD:${branchName}"
+  _git checkout --quiet "$branchName"
+  _git push --quiet "$remoteName" --delete "$tmpRef"
+  _git branch --quiet -D "$tmpBranchName"
   _git update-ref -d "$tmpRef"
 }
 
