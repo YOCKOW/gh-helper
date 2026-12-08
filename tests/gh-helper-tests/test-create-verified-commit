@@ -14,11 +14,10 @@ if [[ "${(L)RUNS_ON_GH_PR}" = "true" ]]; then
   return 0
 fi
 
-declare -r uuidString=$(uuidgen)
 declare -r originalBranchName="$(git branch --show-current)"
 declare -r remoteName=$(git config --get "branch.${originalBranchName}.remote")
-declare -r testBranchName="test-create-verified-commit-${uuidString}"
-declare -r testFilename="test-${uuidString}.txt"
+declare -r testBranchName="test-create-verified-commit-${UUID}"
+declare -r testFilename="test-${UUID}.txt"
 
 if [[ -v GITHUB_ACTION ]]; then
   declare -r ghUserJSON="$(gh api user)"
@@ -30,13 +29,13 @@ if [[ -v GITHUB_ACTION ]]; then
 fi
 
 cd "$REPO_ROOT"
-echo "$uuidString" >"$testFilename"
+echo "$UUID" >"$testFilename"
 git add "$testFilename"
 gh-helper create-verified-commit \
   --verbose \
   --branch "$testBranchName" \
   --remote "$remoteName" \
-  --message "Create verified commit."$'\n\n'"Test ID: ${uuidString}"
+  --message "Create verified commit."$'\n\n'"Test ID: ${UUID}"
 
 SSTAssertStringEqual "$(git branch --show-current)" "$testBranchName"  -l ${(%):-%I}
 
