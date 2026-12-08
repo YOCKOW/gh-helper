@@ -35,6 +35,7 @@ declare -r -A subcommands=(
     Merge pull request after all status checks pass.
     This may be useful if the repository in question can't enable auto-merge."
   [pass]='All arguments are passed to `gh`.'
+  [show-graphql-file-changes]="Show a description of GraphQL 'FileChanges' object for current staged files."
   [view-help]='View this message.'
 )
 
@@ -900,6 +901,111 @@ function pass() {
 
   _gh $ghArguments
 }
+
+function show-graphql-file-changes() {
+  if shouldViewHelp; then
+    viewSubcommandHelp create-verified-commit
+    cat <<_GRAPHQL_FILE_CHANGES_HELP_
+[Options]
+    --add:
+        Add files to be staged before showing the description.
+_GRAPHQL_FILE_CHANGES_HELP_
+  fi
+
+  requireCommand git
+  requireCommand base64
+
+  local -A localParsedArguments=()
+  zparseopts -D -E -M -A localParsedArguments -- \
+    -add
+
+  local addFiles="false"
+  if [[ -n "${localParsedArguments[(i)--add]}" ]]; then
+    addFiles="true"
+  fi
+  verbosePrint "Add files: $addFiles"
+
+  local -r repoRootDir="$(git rev-parse --show-toplevel)"
+  verbosePrint "Changing working directory to '${repoRootDir}'..."
+  cd "$repoRootDir"
+
+  if isTrue "$addFiles"; then
+    _git add .
+  fi
+
+  local -a additions=()
+  local -a deletions=()
+  local diffLines=$(git diff --staged --name-status -z)
+  local aLine
+  local -a diffStatTuple=()
+  for aLine in ${(f)diffLines}; do
+    diffStatTuple=(${(ps:\0:)aLine})
+    if [[ ${#diffStatTuple[@]} -lt 2 ]]; then
+      fatalError "Unexpected line: $aLine"
+    fi
+    case "${diffStatTuple[1]}" in
+    A | M)
+      additions=($additions "${diffStatTuple[2]}")
+    ;;
+    D)
+      deletions=($deletions "${diffStatTuple[2]}")
+    ;;
+    R*)
+      if [[ ${#diffStatTuple[@]} -ne 3 ]]; then
+        fatalError "Unexpected line: $aLine"
+      fi
+      additions=($additions "${diffStatTuple[3]}")
+      deletions=($deletions "${diffStatTuple[2]}")
+    ;;
+    *)
+      fatalError "Unsupported line: ${(j:    :)diffStatTuple}"
+    ;;
+    esac
+  done
+
+  if [[ ${#additions[@]} -eq 0 ]] && [[ ${#deletions[@]} -eq 0 ]]; then
+    echo "{}"
+    return 0
+  fi
+
+  local -r -a allTargetFiles=($additions $deletions)
+  local aFilePath
+  for aFilePath in $allTargetFiles; do
+    if ! git diff --exit-code --quiet -- "$aFilePath"; then
+      fatalError "File at '${aFilePath}' is modified after the file was staged."
+    fi
+  done
+
+  function __base64() {
+    cat "$1" | base64 -w 0
+  }
+
+  local -r tmpFile=$(mktemp)
+  {
+    local base64Encoded
+    echo "{"
+    echo '  "additions" ['
+    for aFilePath in $additions; do
+      base64Encoded="$(__base64 "$aFilePath")"
+      echo '    {'
+      echo "      \"path\": \"${aFilePath}\","
+      echo "      \"contents\": \"${base64Encoded}\""
+      echo '    },'
+    done
+    echo '  ],'
+    echo '  "deletions" ['
+    for aFilePath in $deletions; do
+      echo '    {'
+      echo "      \"path\": \"${aFilePath}\""
+      echo '    },'
+    done
+    echo '  ]'
+    echo "}"
+  } >"$tmpFile"
+  cat "$tmpFile"
+  rm -f "$tmpFile"
+}
+
 
 function view-help() {
   viewHelp
