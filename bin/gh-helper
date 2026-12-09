@@ -38,6 +38,9 @@ declare -r -A subcommands=(
   [show-graphql-file-changes]="Show a description of GraphQL 'FileChanges' object for current staged files."
   [view-help]='View this message.'
 )
+declare -r -a internalSubcommands=(
+  graphql-escape-string
+)
 
 
 ## Parse Common Arguments
@@ -270,6 +273,46 @@ function _git() {
   else
     git $gitArguments
   fi
+}
+
+# Internal Subcommands
+################################################################################
+
+function graphql-escape-string() {
+  local -r rSol='\'
+  local -r rawString="${1:-}"
+  local uniChar
+  local uniHex
+  local -i scalarValue
+  local escaped=""
+  for uniChar in ${(s::)rawString}; do
+    uniHex=$(printf '%x' "'$uniChar")
+    scalarValue=$(( 16#$uniHex + 0 ))
+    if (( $scalarValue == 0x08 )); then
+      escaped+="${rSol}b"
+    elif (( $scalarValue == 0x09 )); then
+      escaped+="${rSol}t"
+    elif (( $scalarValue == 0x0A )); then
+      escaped+="${rSol}n"
+    elif (( $scalarValue == 0x0C )); then
+      escaped+="${rSol}f"
+    elif (( $scalarValue == 0x0D )); then
+      escaped+="${rSol}r"
+    elif (( $scalarValue == 0x22 )); then
+      escaped+="${rSol}\""
+    elif (( $scalarValue == 0x5C )); then
+      escaped+="${rSol}${rSol}"
+    elif (( $scalarValue < 0x20 )); then
+      escaped+=$(printf '\\u%04X' "$scalarValue")
+    elif (( $scalarValue >= 0x7F && $scalarValue <= 0xFFFF )); then
+      escaped+=$(printf '\\u%04X' "$scalarValue")
+    elif (( $scalarValue > 0xFFFF )); then
+      escaped+=$(printf '\\u{%X}' "$scalarValue")
+    else
+      escaped+="${uniChar}"
+    fi
+  done
+  printf '%s' "$escaped"
 }
 
 # Subcommands
@@ -935,32 +978,40 @@ _GRAPHQL_FILE_CHANGES_HELP_
 
   local -a additions=()
   local -a deletions=()
-  local diffLines=$(git diff --staged --name-status -z)
-  local aLine
-  local -a diffStatTuple=()
-  for aLine in ${(f)diffLines}; do
-    diffStatTuple=(${(ps:\0:)aLine})
-    if [[ ${#diffStatTuple[@]} -lt 2 ]]; then
-      fatalError "Unexpected line: $aLine"
+  local -r diffOutput=$(git diff --staged --name-status -z)
+  local -a -r diffOutputArray=(${(ps:\0:)diffOutput})
+  local -i -r diffOutputCount=${#diffOutputArray}
+  local -i ii=1
+  local diffStatus
+  while true; do
+    if [[ $ii -gt $diffOutputCount ]]; then
+      break
     fi
-    case "${diffStatTuple[1]}" in
+
+    diffStatus=${diffOutputArray[$ii]}
+    case "$diffStatus" in
     A | M)
-      additions=($additions "${diffStatTuple[2]}")
+      [[ $ii -lt $diffOutputCount ]] ||  fatalError "Missing file path for '${diffStatus}'."
+      ii=$(( $ii + 1 ))
+      additions=($additions "${diffOutputArray[$ii]}")
     ;;
     D)
-      deletions=($deletions "${diffStatTuple[2]}")
+      [[ $ii -lt $diffOutputCount ]] ||  fatalError "Missing file path for '${diffStatus}'."
+      ii=$(( $ii + 1 ))
+      deletions=($deletions "${diffOutputArray[$ii]}")
     ;;
     R*)
-      if [[ ${#diffStatTuple[@]} -ne 3 ]]; then
-        fatalError "Unexpected line: $aLine"
-      fi
-      additions=($additions "${diffStatTuple[3]}")
-      deletions=($deletions "${diffStatTuple[2]}")
+      [[ $(( $ii + 2 )) -le $diffOutputCount ]] ||  fatalError "Missing file path(s) for '${diffStatus}'."
+      ii=$(( $ii + 1 ))
+      deletions=($deletions "${diffOutputArray[$ii]}")
+      ii=$(( $ii + 1 ))
+      additions=($additions "${diffOutputArray[$ii]}")
     ;;
     *)
-      fatalError "Unsupported line: ${(j:    :)diffStatTuple}"
+      fatalError "Unsupported status: '${diffStatus}'"
     ;;
     esac
+    ii=$(( $ii + 1 ))
   done
 
   if [[ ${#additions[@]} -eq 0 ]] && [[ ${#deletions[@]} -eq 0 ]]; then
@@ -985,18 +1036,18 @@ _GRAPHQL_FILE_CHANGES_HELP_
     local base64Encoded
     echo "{"
     echo '  "additions" ['
-    for aFilePath in $additions; do
+    for aFilePath in ${(o)additions}; do
       base64Encoded="$(__base64 "$aFilePath")"
       echo '    {'
-      echo "      \"path\": \"${aFilePath}\","
+      echo "      \"path\": \"$(graphql-escape-string "$aFilePath")\","
       echo "      \"contents\": \"${base64Encoded}\""
       echo '    },'
     done
     echo '  ],'
     echo '  "deletions" ['
-    for aFilePath in $deletions; do
+    for aFilePath in ${(o)deletions}; do
       echo '    {'
-      echo "      \"path\": \"${aFilePath}\""
+      echo "      \"path\": \"$(graphql-escape-string "$aFilePath")\""
       echo '    },'
     done
     echo '  ]'
@@ -1020,7 +1071,7 @@ if [[ -z "$subcommandName" ]]; then
   exit 0
 fi
 
-if [[ -z "${subcommands[(i)$subcommandName]}" ]]; then
+if [[ -z "${subcommands[(i)$subcommandName]}" ]] && [[ ${internalSubcommands[(Ie)$subcommandName]} -lt 1 ]]; then
   printError "Unexpected subcommand name: $subcommandName"
   viewHelp 1>&2
   exit 1

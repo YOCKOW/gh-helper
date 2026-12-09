@@ -25,5 +25,6 @@ PATH="${helperBinDir}:$PATH"
 
 SSTExport PATH "$PATH"
 SSTExport REPO_ROOT "$repoDir"
+SSTExport ASSETS_DIR "${repoDir}/assets"
 SSTExport RUNS_ON_GH_PR "$runsOnGHPR"
 SSTExport UUID "$(uuidgen)"
