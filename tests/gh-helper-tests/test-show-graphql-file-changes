@@ -19,7 +19,35 @@ git add .
 
 declare -r result=$(gh-helper show-graphql-file-changes)
 declare -r expected="{
-  \"additions\" [
+  additions: [
+    {
+      path: \"assets/tests/FileChanges/I've been renamed.txt\",
+      contents: \"$(echo 'Hi, my name is...' | base64)\"
+    },
+    {
+      path: \"assets/tests/FileChanges/New File.txt\",
+      contents: \"$(echo 'New File' | base64)\"
+    },
+    {
+      path: \"assets/tests/FileChanges/willBeModified.txt\",
+      contents: \"$(echo 'Hello, World! Bye!' | base64)\"
+    }
+  ],
+  deletions: [
+    {
+      path: \"assets/tests/FileChanges/will be renamed.txt\"
+    },
+    {
+      path: \"assets/tests/FileChanges/willBeDeleted.txt\"
+    }
+  ]
+}"
+
+SSTAssertStringEqual "$result" "$expected" -l ${(%):-%I}
+
+declare -r resultJSON=$(gh-helper show-graphql-file-changes  --json)
+declare -r expectedJSON="{
+  \"additions\": [
     {
       \"path\": \"assets/tests/FileChanges/I've been renamed.txt\",
       \"contents\": \"$(echo 'Hi, my name is...' | base64)\"
@@ -31,19 +59,19 @@ declare -r expected="{
     {
       \"path\": \"assets/tests/FileChanges/willBeModified.txt\",
       \"contents\": \"$(echo 'Hello, World! Bye!' | base64)\"
-    },
+    }
   ],
-  \"deletions\" [
+  \"deletions\": [
     {
       \"path\": \"assets/tests/FileChanges/will be renamed.txt\"
     },
     {
       \"path\": \"assets/tests/FileChanges/willBeDeleted.txt\"
-    },
+    }
   ]
 }"
 
-SSTAssertStringEqual "$result" "$expected" -l ${(%):-%I}
+SSTAssertStringEqual "$resultJSON" "$expectedJSON" -l ${(%):-%I}
 
 git restore --staged -- .
 git restore -- .

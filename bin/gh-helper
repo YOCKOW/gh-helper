@@ -40,6 +40,7 @@ declare -r -A subcommands=(
 )
 declare -r -a internalSubcommands=(
   graphql-escape-string
+  json-escape-string
 )
 
 
@@ -307,6 +308,48 @@ function graphql-escape-string() {
       escaped+=$(printf '\\u%04X' "$scalarValue")
     elif (( $scalarValue > 0xFFFF )); then
       escaped+=$(printf '\\u{%X}' "$scalarValue")
+    else
+      escaped+="${uniChar}"
+    fi
+  done
+  printf '%s' "$escaped"
+}
+
+function json-escape-string() {
+  local -r rSol='\'
+  local -r rawString="${1:-}"
+  local uniChar
+  local uniHex
+  local -i scalarValue
+  local -i spHigh
+  local -i spLow
+  local escaped=""
+  for uniChar in ${(s::)rawString}; do
+    uniHex=$(printf '%x' "'$uniChar")
+    scalarValue=$(( 16#$uniHex + 0 ))
+    if (( $scalarValue == 0x08 )); then
+      escaped+="${rSol}b"
+    elif (( $scalarValue == 0x09 )); then
+      escaped+="${rSol}t"
+    elif (( $scalarValue == 0x0A )); then
+      escaped+="${rSol}n"
+    elif (( $scalarValue == 0x0C )); then
+      escaped+="${rSol}f"
+    elif (( $scalarValue == 0x0D )); then
+      escaped+="${rSol}r"
+    elif (( $scalarValue == 0x22 )); then
+      escaped+="${rSol}\""
+    elif (( $scalarValue == 0x5C )); then
+      escaped+="${rSol}${rSol}"
+    elif (( $scalarValue < 0x20 )); then
+      escaped+=$(printf '\\u%04X' "$scalarValue")
+    elif (( $scalarValue >= 0x7F && $scalarValue <= 0xFFFF )); then
+      escaped+=$(printf '\\u%04X' "$scalarValue")
+    elif (( $scalarValue > 0xFFFF )); then
+      # Calculate surrogate pair...
+      spHigh=$(( 0xD800 + ( ($scalarValue - 0x10000) >> 10 ) ))
+      spLow=$(( 0xDC00 + ( ($scalarValue - 0x10000) & 0x3FF ) ))
+      escaped+="$(printf '\\u%04X\\u%04X' $spHigh $spLow)"
     else
       escaped+="${uniChar}"
     fi
@@ -950,7 +993,12 @@ function show-graphql-file-changes() {
     cat <<_GRAPHQL_FILE_CHANGES_HELP_
 [Options]
     --add:
-        Add files to be staged before showing the description.
+        Add files to be staged before showing the description. (Default: false)
+    --json:
+        Let output format be JSON. (Default: false)
+    -o/--output <file>:
+        Put the result to the file at the specified path.
+        "-" means standard output.
 _GRAPHQL_FILE_CHANGES_HELP_
   fi
 
@@ -959,13 +1007,30 @@ _GRAPHQL_FILE_CHANGES_HELP_
 
   local -A localParsedArguments=()
   zparseopts -D -E -M -A localParsedArguments -- \
-    -add
+    -add \
+    -json \
+    o: -output:=o
 
   local addFiles="false"
   if [[ -n "${localParsedArguments[(i)--add]}" ]]; then
     addFiles="true"
   fi
   verbosePrint "Add files: $addFiles"
+
+  local jsonFormat="false"
+  if [[ -n "${localParsedArguments[(i)--json]}" ]]; then
+    jsonFormat="true"
+  fi
+  verbosePrint "JSON: $jsonFormat"
+
+  local outputFilePath="-"
+  if [[ -n "${localParsedArguments[(i)-o]}" ]]; then
+    outputFilePath="${${localParsedArguments[-o]#=}:A}"
+  fi
+  if [[ "$outputFilePath" != "-" ]] && [[ -f "$outputFilePath" ]]; then
+    fatalError "File already exists at '${outputFilePath}'."
+  fi
+  verbosePrint "Output: $outputFilePath"
 
   local -r repoRootDir="$(git rev-parse --show-toplevel)"
   verbosePrint "Changing working directory to '${repoRootDir}'..."
@@ -1026,34 +1091,72 @@ _GRAPHQL_FILE_CHANGES_HELP_
     fi
   done
 
-  function __base64() {
-    cat "$1" | base64 -w 0
+  function __escape() {
+    local -r rawString="$1"
+    if isTrue "$jsonFormat"; then
+      json-escape-string "$rawString"
+    else
+      graphql-escape-string "$rawString"
+    fi
   }
 
+  function __key() {
+    local -r keyString="$1"
+    if isTrue "$jsonFormat"; then
+      print -rn -- "\"$(__escape "$keyString")\""
+    else
+      print -rn -- "$keyString"
+    fi
+  }
+
+  function __base64() {
+    cat "$1" | base64 -w 0 | tr -d '\n'
+  }
+
+
+  additions=(${(o)additions})
+  deletions=(${(o)deletions})
+  local -r -i numberOfAdditions=${#additions[@]}
+  local -r -i numberOfDeletions=${#deletions[@]}
   local -r tmpFile=$(mktemp)
   {
-    local base64Encoded
-    echo "{"
-    echo '  "additions" ['
-    for aFilePath in ${(o)additions}; do
-      base64Encoded="$(__base64 "$aFilePath")"
+    echo '{'
+    print -r -- "  $(__key additions): ["
+    for (( ii=1; ii <= $numberOfAdditions; ii++ )); do
+      aFilePath="${additions[$ii]}"
       echo '    {'
-      echo "      \"path\": \"$(graphql-escape-string "$aFilePath")\","
-      echo "      \"contents\": \"${base64Encoded}\""
-      echo '    },'
+      echo "      $(__key path): \"$(__escape "$aFilePath")\","
+      printf '      %s: "' "$(__key contents)"
+      __base64 "$aFilePath"
+      print -r -- '"'
+      if (( $ii == $numberOfAdditions )); then
+        echo '    }'
+      else
+        echo '    },'
+      fi
     done
     echo '  ],'
-    echo '  "deletions" ['
-    for aFilePath in ${(o)deletions}; do
+    print -r -- "  $(__key deletions): ["
+    for (( ii=1; ii <= $numberOfDeletions; ii++ )); do
+      aFilePath="${deletions[$ii]}"
       echo '    {'
-      echo "      \"path\": \"$(graphql-escape-string "$aFilePath")\""
-      echo '    },'
+      echo "      $(__key path): \"$(__escape "$aFilePath")\""
+      if (( $ii == $numberOfDeletions )); then
+        echo '    }'
+      else
+        echo '    },'
+      fi
     done
     echo '  ]'
     echo "}"
   } >"$tmpFile"
-  cat "$tmpFile"
-  rm -f "$tmpFile"
+
+  if [[ "$outputFilePath" = "-" ]]; then
+    cat "$tmpFile"
+    rm -f "$tmpFile" || true
+  else
+    mv "$tmpFile" "$outputFilePath"
+  fi
 }
 
 

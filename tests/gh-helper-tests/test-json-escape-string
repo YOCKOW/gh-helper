@@ -1,0 +1,14 @@
+#!/usr/bin/env zsh
+
+################################################################################
+# test-json-escape-string
+#   © 2026 YOCKOW.
+#     Licensed under MIT License.
+#     See "LICENSE.txt" for more information.
+################################################################################
+
+set -u
+
+SSTAssertStringEqual "$(gh-helper json-escape-string '0123ABC^^;')" "0123ABC^^;"  -l ${(%):-%I}
+SSTAssertStringEqual "$(gh-helper json-escape-string $'\r\n\t\t')" '\r\n\t\t'  -l ${(%):-%I}
+SSTAssertStringEqual "$(gh-helper json-escape-string '日本🗾')" '\u65E5\u672C\uD83D\uDDFE'  -l ${(%):-%I}
