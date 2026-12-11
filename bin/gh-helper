@@ -253,26 +253,25 @@ function secondsToReadable() {
   echo $days days $hours hours $minutes minutes $seconds seconds
 }
 
-function _gh() {
-  local -r -a ghArguments=($@)
+function _exec() {
+  local -r execCommandName="$1"
+  shift
+  local -r -a execCommandArguments=($@)
   if isVerbose; then
     set -x
-    gh $ghArguments
+    "$execCommandName" $execCommandArguments
     { set +x; } 2>/dev/null
   else
-    gh $ghArguments
+    "$execCommandName" $execCommandArguments
   fi
 }
 
+function _gh() {
+  _exec gh $@
+}
+
 function _git() {
-  local -r -a gitArguments=($@)
-  if isVerbose; then
-    set -x
-    git $gitArguments
-    { set +x; } 2>/dev/null
-  else
-    git $gitArguments
-  fi
+  _exec git $@
 }
 
 # Internal Subcommands
