@@ -9,8 +9,10 @@
 
 set -u
 
- SSTAssertStringEqual $(
+ SSTAssertStringEqual "$(
   gh-helper graphql \
-  'query { repository(owner: "YOCKOW", name: "gh-helper") { name }  }' \
+  'query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { name }  }' \
+  -f owner=YOCKOW \
+  -f name=gh-helper \
   --jq .data.repository.name
-) "gh-helper"
+)" "gh-helper"
