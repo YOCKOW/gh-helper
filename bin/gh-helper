@@ -39,6 +39,7 @@ declare -r -A subcommands=(
   [view-help]='View this message.'
 )
 declare -r -a internalSubcommands=(
+  graphql
   graphql-escape-string
   json-escape-string
 )
@@ -277,6 +278,15 @@ function _git() {
 
 # Internal Subcommands
 ################################################################################
+
+## First argument must be query.
+function graphql() {
+  [[ ${#@[@]} -gt 0 ]] || fatalError "Missing query."
+
+  local -r theQuery="$1"
+  shift
+  _gh api graphql -f "query=$theQuery" $@
+}
 
 function graphql-escape-string() {
   local -r rSol='\'

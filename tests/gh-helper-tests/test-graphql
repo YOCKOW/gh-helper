@@ -1,0 +1,16 @@
+#!/usr/bin/env zsh
+
+################################################################################
+# test-graghql
+#   © 2026 YOCKOW.
+#     Licensed under MIT License.
+#     See "LICENSE.txt" for more information.
+################################################################################
+
+set -u
+
+ SSTAssertStringEqual $(
+  gh-helper graphql \
+  'query { repository(owner: "YOCKOW", name: "gh-helper") { name }  }' \
+  --jq .data.repository.name
+) "gh-helper"
