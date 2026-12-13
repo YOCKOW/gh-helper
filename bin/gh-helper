@@ -41,6 +41,7 @@ declare -r -A subcommands=(
 declare -r -a internalSubcommands=(
   graphql
   graphql-escape-string
+  graphql-input
   json-escape-string
 )
 
@@ -323,6 +324,15 @@ function graphql-escape-string() {
     fi
   done
   printf '%s' "$escaped"
+}
+
+## Shortcut for `gh api graphql --input`
+function graphql-input() {
+  [[ ${#@[@]} -gt 0 ]] || fatalError "Missing input specifier."
+
+  local -r inputSpecifier="$1"
+  shift
+  _gh api graphql --input "$inputSpecifier" $@
 }
 
 function json-escape-string() {

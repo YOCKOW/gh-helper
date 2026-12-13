@@ -16,3 +16,15 @@ set -u
   -f name=gh-helper \
   --jq .data.repository.name
 )" "gh-helper"
+
+declare -r inputJSON="{
+  \"query\": \"$(gh-helper json-escape-string 'query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { name }  }')\",
+  \"variables\": {
+    \"owner\": \"YOCKOW\",
+    \"name\": \"gh-helper\"
+  }
+}"
+SSTAssertStringEqual "$(
+  echo "$inputJSON" | \
+  gh-helper graphql-input - --jq .data.repository.name
+)" "gh-helper"
