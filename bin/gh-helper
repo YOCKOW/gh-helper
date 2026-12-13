@@ -44,6 +44,7 @@ declare -r -a testableSubcommands=(
   graphql-input
   json-escape-string
 )
+declare -r cacheDirectory="$(mktemp -d)"
 
 
 ## Parse Common Arguments
@@ -628,7 +629,11 @@ function get-owner() {
     return 0
   fi
 
-  pass repo view --json owner --jq .owner.login
+  local -r cacheFile="${cacheDirectory}/repoOwner"
+  if [[ ! -f "$cacheFile" ]]; then
+    pass repo view --json owner --jq .owner.login >"$cacheFile"
+  fi
+  cat "$cacheFile"
 }
 
 function get-owner-and-repo-name() {
@@ -637,7 +642,15 @@ function get-owner-and-repo-name() {
     return 0
   fi
 
-  pass repo view --json nameWithOwner --jq .nameWithOwner
+  declare -r cacheFile="${cacheDirectory}/repoOwnerAndName"
+  if [[ ! -f "$cacheFile" ]]; then
+    if [[ -f "${cacheDirectory}/repoOwner" ]] && [[ -f "${cacheDirectory}/repoName" ]]; then
+      printf "%s/%s" $(cat "${cacheDirectory}/repoOwner}") $(cat "${cacheDirectory}/repoName") >"$cacheFile"
+    else
+      pass repo view --json nameWithOwner --jq .nameWithOwner >"$cacheFile"
+    fi
+  fi
+  cat "$cacheFile"
 }
 
 function get-repo-name() {
@@ -646,7 +659,11 @@ function get-repo-name() {
     return 0
   fi
 
-  pass repo view --json name --jq .name
+  local -r cacheFile="${cacheDirectory}/repoName"
+  if [[ ! -f "$cacheFile" ]]; then
+    pass repo view --json name --jq .name >"$cacheFile"
+  fi
+  cat "$cacheFile"
 }
 
 function merge-pr() {
@@ -1207,3 +1224,5 @@ fi
 
 requireCommand gh "See https://cli.github.com/"
 $subcommandName $commandArguments
+
+rm -rf "$cacheDirectory" || true
