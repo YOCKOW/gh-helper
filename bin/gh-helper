@@ -38,7 +38,7 @@ declare -r -A subcommands=(
   [show-graphql-file-changes]="Show a description of GraphQL 'FileChanges' object for current staged files."
   [view-help]='View this message.'
 )
-declare -r -a internalSubcommands=(
+declare -r -a testableSubcommands=(
   graphql
   graphql-escape-string
   graphql-input
@@ -277,7 +277,7 @@ function _git() {
   _exec git $@
 }
 
-# Internal Subcommands
+# Testable Subcommands
 ################################################################################
 
 ## First argument must be query.
@@ -1188,7 +1188,7 @@ if [[ -z "$subcommandName" ]]; then
   exit 0
 fi
 
-if [[ -z "${subcommands[(i)$subcommandName]}" ]] && [[ ${internalSubcommands[(Ie)$subcommandName]} -lt 1 ]]; then
+if [[ -z "${subcommands[(i)$subcommandName]}" ]] && [[ ${testableSubcommands[(Ie)$subcommandName]} -lt 1 ]]; then
   printError "Unexpected subcommand name: $subcommandName"
   viewHelp 1>&2
   exit 1
