@@ -226,6 +226,17 @@ function dateToUNIXTime() {
   fi
 }
 
+function remoteBranchExists() {
+  requireCommand git
+
+  local -r remoteName="$1"
+  local -r branchName="$2"
+  if git ls-remote --quiet --exit-code "$remoteName" "$branchName" >/dev/null 2>/dev/null; then
+    return 0
+  fi
+  return 1
+}
+
 function secondsToReadable() {
   local -i seconds=$1
 
