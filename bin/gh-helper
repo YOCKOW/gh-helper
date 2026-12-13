@@ -13,9 +13,14 @@ set -eu
 
 declare -r commandName=$(basename "$0")
 declare -a commandArguments=($@)
+declare -a commandArgumentsBeforeDoubleDash=($@)
+declare -a commandArgumentsAfterDoubleDash=()
 declare subcommandName=""
 declare -A commonParsedArguments=(
   [help]="false"
+  [repositoryHost]=''
+  [repositoryOwner]=''
+  [repositoryName]=''
   [repository]=''
   [verbose]="false"
 )
@@ -49,6 +54,14 @@ declare -r cacheDirectory="$(mktemp -d)"
 
 ## Parse Common Arguments
 function __parseCommonArguments() {
+  local -r -i indexOfDoubleDash=${@[(ie)--]}
+  local -r -a argumentsBeforeDoubleDash=(${@[1, $(( $indexOfDoubleDash - 1 ))]})
+  local -a argumentsAfterDoubleDash=()
+  if [[ $indexOfDoubleDash -le ${#@[@]} ]]; then
+    argumentsAfterDoubleDash=(${@[$(( $indexOfDoubleDash + 1 )), -1]})
+  fi
+
+  set -- $argumentsBeforeDoubleDash
   local -A parsedArguments=()
   zparseopts -D -E -M -A parsedArguments -- \
     -help \
@@ -56,13 +69,35 @@ function __parseCommonArguments() {
     v -verbose=v
 
   commandArguments=($@)
+  commandArgumentsBeforeDoubleDash=($@)
+  if [[ ${#argumentsAfterDoubleDash} -gt 0 ]]; then
+    commandArguments=($commandArguments -- $argumentsAfterDoubleDash)
+    commandArgumentsAfterDoubleDash=($argumentsAfterDoubleDash)
+  fi
 
   if [[ -n "${parsedArguments[(i)--help]}" ]]; then
     commonParsedArguments[help]="true"
   fi
 
   if [[ -n "${parsedArguments[(i)-R]}" ]]; then
-    commonParsedArguments[repository]="${parsedArguments[-R]#=}"
+    local -r repository="${parsedArguments[-R]#=}"
+    local -a repositoryComponents=(${(ps:/:)repository})
+    case ${#repositoryComponents[@]} in
+    2)
+      commonParsedArguments[repositoryHost]="github.com"
+      commonParsedArguments[repositoryOwner]="${repositoryComponents[1]}"
+      commonParsedArguments[repositoryName]="${repositoryComponents[2]}"
+    ;;
+    3)
+      commonParsedArguments[repositoryHost]="${repositoryComponents[1]}"
+      commonParsedArguments[repositoryOwner]="${repositoryComponents[2]}"
+      commonParsedArguments[repositoryName]="${repositoryComponents[3]}"
+    ;;
+    *)
+      fatalError "Invalid format for repository: ${repository}"
+    ;;
+    esac
+    commonParsedArguments[repository]="${repository}"
   fi
 
   if [[ -n "${parsedArguments[(i)-v]}" ]]; then
@@ -76,6 +111,7 @@ if [[ ${#commandArguments[@]} -lt 1 ]]; then
 else
   subcommandName="${commandArguments[1]}"
   commandArguments=($commandArguments[2,-1]) # shift
+  commandArgumentsBeforeDoubleDash=($commandArgumentsBeforeDoubleDash[2,-1]) # shift
 fi
 
 # Internal Functions
@@ -703,14 +739,8 @@ _MERGE_PR_HELP_
 
   ## Parse Arguments
 
-  local -a originalArguments=($@)
-  local -a thisArguments=($originalArguments)
-  local -r -i indexOfDoubleDash=${originalArguments[(ie)--]}
-  local -a ghPRMergeArguments=()
-  if [[ $indexOfDoubleDash -le ${#originalArguments[@]} ]]; then
-    thisArguments=(${originalArguments[1, $(( $indexOfDoubleDash - 1 ))]})
-    ghPRMergeArguments=(${originalArguments[$(( $indexOfDoubleDash + 1 )), -1]})
-  fi
+  local -a thisArguments=($commandArgumentsBeforeDoubleDash)
+  local -a ghPRMergeArguments=($commandArgumentsAfterDoubleDash)
 
   # If no merge method is specified, select `--merge`.
   local -r -a availableMergeMethodOptions=(
@@ -997,7 +1027,11 @@ _MERGE_PR_HELP_
       verbosePrint "Checks have passed, but PR isn't merged because '--dry-run' is specified."
     else
       verbosePrint "Merging the PR..."
-      _gh pr merge "$prID" $ghPRMergeArguments
+      if isTrue $(_gh pr view "$prID" --json closed --jq .closed); then
+        printWarning "$prID has been already closed."
+      else
+        _gh pr merge "$prID" $ghPRMergeArguments
+      fi
     fi
     return 0
   ;;
@@ -1221,6 +1255,19 @@ if [[ -z "${subcommands[(i)$subcommandName]}" ]] && [[ ${testableSubcommands[(Ie
   viewHelp 1>&2
   exit 1
 fi
+
+function () {
+  if isVerbose; then
+    printInfo "Subcommand: $subcommandName"
+    local aKey;
+    for aKey in ${(@ok)commonParsedArguments}; do
+      printInfo "Common Argument '${aKey}': ${commonParsedArguments[$aKey]}"
+    done
+    printInfo "Whole subcommand arguments: ${(j: :)commandArguments}"
+    printInfo "Arguments before double-dash: ${(j: :)commandArgumentsBeforeDoubleDash}"
+    printInfo "Arguments after double-dash: ${(j: :)commandArgumentsAfterDoubleDash}"
+  fi
+}
 
 requireCommand gh "See https://cli.github.com/"
 $subcommandName $commandArguments
