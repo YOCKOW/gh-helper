@@ -1098,11 +1098,6 @@ _GRAPHQL_FILE_CHANGES_HELP_
     ii=$(( $ii + 1 ))
   done
 
-  if [[ ${#additions[@]} -eq 0 ]] && [[ ${#deletions[@]} -eq 0 ]]; then
-    echo "{}"
-    return 0
-  fi
-
   local -r -a allTargetFiles=($additions $deletions)
   local aFilePath
   for aFilePath in $allTargetFiles; do
