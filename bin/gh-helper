@@ -683,7 +683,13 @@ function get-owner-and-repo-name() {
     if [[ -f "${cacheDirectory}/repoOwner" ]] && [[ -f "${cacheDirectory}/repoName" ]]; then
       printf "%s/%s" $(cat "${cacheDirectory}/repoOwner}") $(cat "${cacheDirectory}/repoName") >"$cacheFile"
     else
-      pass repo view --json nameWithOwner --jq .nameWithOwner >"$cacheFile"
+      local ownerAndName; ownerAndName="$(pass repo view --json nameWithOwner --jq .nameWithOwner)"
+      local -r -a ownerAndNameSplitted=(${(ps:/:)ownerAndName})
+      [[ ${#ownerAndNameSplitted[@]} -eq 2 ]] || fatalError "Unexpected value for 'nameWithOwner': ${ownerAndName}"
+
+      echo "$ownerAndName" >"$cacheFile"
+      echo "${ownerAndNameSplitted[1]}" >"${cacheDirectory}/repoOwner"
+      echo "${ownerAndNameSplitted[2]}" >"${cacheDirectory}/repoName"
     fi
   fi
   cat "$cacheFile"
