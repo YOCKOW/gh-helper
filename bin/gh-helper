@@ -364,6 +364,23 @@ function _git() {
   _exec git $@
 }
 
+function __assert_consistentRepositoryArguments() {
+  if [[ -z "${commonParsedArguments[repository]}" ]]; then
+    if [[ -z "$commonParsedArguments[repositoryHost]" ]] && \
+       [[ -z "$commonParsedArguments[repositoryOwner]" ]] && \
+       [[ -z "$commonParsedArguments[repositoryName]" ]]; then
+      return 0
+    fi
+  else
+    if [[ -n "$commonParsedArguments[repositoryHost]" ]] && \
+       [[ -n "$commonParsedArguments[repositoryOwner]" ]] && \
+       [[ -n "$commonParsedArguments[repositoryName]" ]]; then
+      return 0
+    fi
+  fi
+  assertionFailed "Inconsistent parsed arguments for repository."  ${(%):-%I}
+}
+
 # Testable Subcommands
 ################################################################################
 
@@ -505,6 +522,7 @@ _COMMIT_IS_VERIFIED_HELP_
     withExitCode="true"
   fi
 
+  __assert_consistentRepositoryArguments
   local specifiedRepository="${commonParsedArguments[repository]}"
   if [[ -z "$specifiedRepository" ]]; then
     specifiedRepository="$(get-owner-and-repo-name)"
