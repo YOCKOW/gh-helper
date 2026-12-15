@@ -559,7 +559,6 @@ function create-verified-commit() {
 [Options]
     --add:
         Add files to be staged before commit.
-        This option is equal to '-a' in \`git commit -a\`.
     --allow-empty:
         Enable to commit no files changed.
     --branch <string>:
@@ -567,7 +566,7 @@ function create-verified-commit() {
     -m <string>, --message=<string>:
         Commit message.
     --remote=<string>:
-        Remote name. (Default: origin)
+        Remote name. (Default: The name of current upstream)
 
 [Examples]
     $commandName create-verified-commit -m "Commit Message."
