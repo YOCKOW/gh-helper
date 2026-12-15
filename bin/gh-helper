@@ -263,6 +263,45 @@ function dateToUNIXTime() {
   fi
 }
 
+function possibleURLsForRepo() {
+  local -r repoHost="$1"
+  local -r repoOwner="$2"
+  local -r repoName="$3"
+
+  function __graphql_urls() {
+    graphql '
+      query($repoOwner: String!, $repoName: String!) {
+        repository(owner: $repoOwner, name: $repoName) {
+          sshUrl
+          url
+        }
+      }
+    ' \
+    -f "repoOwner=$repoOwner" \
+    -f "repoName=$repoName" \
+    --hostname "$repoHost" \
+    --jq '.data.repository.[]' \
+    --cache 60s
+  }
+
+  local -a urls=()
+  local aURL
+  while IFS= read aURL; do
+    if [[ ${urls[(Ie)$aURL]} -lt 1 ]]; then
+      urls=($urls $aURL)
+    fi
+    if [[ "$aURL" =~ ^https?:// ]] && ! [[ "$aURL" =~ \.git$ ]]; then
+      if [[ ${urls[(Ie)${aURL}.git]} -lt 1 ]]; then
+        urls=($urls "${aURL}.git")
+      fi
+    fi
+  done < <( __graphql_urls )
+
+  for aURL in $urls; do
+    echo "$aURL"
+  done
+}
+
 function remoteBranchExists() {
   requireCommand git
 
