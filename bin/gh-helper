@@ -732,7 +732,11 @@ _CREATE_VERIFIED_COMMIT_HELP_
   } >"$queryJSONFile"
 
   local queryResult=""
-  queryResult=$(graphql-input "$queryJSONFile" --hostname "$repoHost" --jq '.data.commit.oid')
+  queryResult=$(
+    graphql-input "$queryJSONFile" \
+    --hostname "$repoHost" \
+    --jq '.data.createCommitOnBranch.commit.oid'
+  )
   rm -f "$queryJSONFile" || true
 
   if ! [[ "$queryResult" =~ ^[0-9A-Fa-f]+$ ]]; then
