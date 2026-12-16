@@ -1,0 +1,30 @@
+#!/usr/bin/env zsh
+
+################################################################################
+# test-graghql
+#   © 2026 YOCKOW.
+#     Licensed under MIT License.
+#     See "LICENSE.txt" for more information.
+################################################################################
+
+set -u
+
+ SSTAssertStringEqual "$(
+  gh-helper graphql \
+  'query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { name }  }' \
+  -f owner=YOCKOW \
+  -f name=gh-helper \
+  --jq .data.repository.name
+)" "gh-helper"
+
+declare -r inputJSON="{
+  \"query\": \"$(gh-helper json-escape-string 'query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { name }  }')\",
+  \"variables\": {
+    \"owner\": \"YOCKOW\",
+    \"name\": \"gh-helper\"
+  }
+}"
+SSTAssertStringEqual "$(
+  echo "$inputJSON" | \
+  gh-helper graphql-input - --jq .data.repository.name
+)" "gh-helper"

@@ -106,6 +106,16 @@ gh-helper merge-pr https://github.com/owner/repo/pull/45 --fail-fast -- --squash
 ```
 
 
+### `show-graphql-file-changes`
+
+Show a description of GraphQL 'FileChanges' object for current staged files.
+
+Sample command:
+
+```console
+gh-helper show-graphql-file-changes
+```
+
 # Requirements
 
 - [Zsh](https://www.zsh.org)

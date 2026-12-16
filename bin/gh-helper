@@ -13,9 +13,14 @@ set -eu
 
 declare -r commandName=$(basename "$0")
 declare -a commandArguments=($@)
+declare -a commandArgumentsBeforeDoubleDash=($@)
+declare -a commandArgumentsAfterDoubleDash=()
 declare subcommandName=""
 declare -A commonParsedArguments=(
   [help]="false"
+  [repositoryHost]=''
+  [repositoryOwner]=''
+  [repositoryName]=''
   [repository]=''
   [verbose]="false"
 )
@@ -35,12 +40,28 @@ declare -r -A subcommands=(
     Merge pull request after all status checks pass.
     This may be useful if the repository in question can't enable auto-merge."
   [pass]='All arguments are passed to `gh`.'
+  [show-graphql-file-changes]="Show a description of GraphQL 'FileChanges' object for current staged files."
   [view-help]='View this message.'
 )
+declare -r -a testableSubcommands=(
+  graphql
+  graphql-escape-string
+  graphql-input
+  json-escape-string
+)
+declare -r cacheDirectory="$(mktemp -d)"
 
 
 ## Parse Common Arguments
 function __parseCommonArguments() {
+  local -r -i indexOfDoubleDash=${@[(ie)--]}
+  local -r -a argumentsBeforeDoubleDash=(${@[1, $(( $indexOfDoubleDash - 1 ))]})
+  local -a argumentsAfterDoubleDash=()
+  if [[ $indexOfDoubleDash -le ${#@[@]} ]]; then
+    argumentsAfterDoubleDash=(${@[$(( $indexOfDoubleDash + 1 )), -1]})
+  fi
+
+  set -- $argumentsBeforeDoubleDash
   local -A parsedArguments=()
   zparseopts -D -E -M -A parsedArguments -- \
     -help \
@@ -48,13 +69,35 @@ function __parseCommonArguments() {
     v -verbose=v
 
   commandArguments=($@)
+  commandArgumentsBeforeDoubleDash=($@)
+  if [[ ${#argumentsAfterDoubleDash} -gt 0 ]]; then
+    commandArguments=($commandArguments -- $argumentsAfterDoubleDash)
+    commandArgumentsAfterDoubleDash=($argumentsAfterDoubleDash)
+  fi
 
   if [[ -n "${parsedArguments[(i)--help]}" ]]; then
     commonParsedArguments[help]="true"
   fi
 
   if [[ -n "${parsedArguments[(i)-R]}" ]]; then
-    commonParsedArguments[repository]="${parsedArguments[-R]#=}"
+    local -r repository="${parsedArguments[-R]#=}"
+    local -a repositoryComponents=(${(ps:/:)repository})
+    case ${#repositoryComponents[@]} in
+    2)
+      commonParsedArguments[repositoryHost]="github.com"
+      commonParsedArguments[repositoryOwner]="${repositoryComponents[1]}"
+      commonParsedArguments[repositoryName]="${repositoryComponents[2]}"
+    ;;
+    3)
+      commonParsedArguments[repositoryHost]="${repositoryComponents[1]}"
+      commonParsedArguments[repositoryOwner]="${repositoryComponents[2]}"
+      commonParsedArguments[repositoryName]="${repositoryComponents[3]}"
+    ;;
+    *)
+      fatalError "Invalid format for repository: ${repository}"
+    ;;
+    esac
+    commonParsedArguments[repository]="${repository}"
   fi
 
   if [[ -n "${parsedArguments[(i)-v]}" ]]; then
@@ -68,6 +111,7 @@ if [[ ${#commandArguments[@]} -lt 1 ]]; then
 else
   subcommandName="${commandArguments[1]}"
   commandArguments=($commandArguments[2,-1]) # shift
+  commandArgumentsBeforeDoubleDash=($commandArgumentsBeforeDoubleDash[2,-1]) # shift
 fi
 
 # Internal Functions
@@ -219,6 +263,60 @@ function dateToUNIXTime() {
   fi
 }
 
+function possibleURLsForRepo() {
+  local -r repoHost="$1"
+  local -r repoOwner="$2"
+  local -r repoName="$3"
+
+  local -r queryString=$(
+    print -- '
+      query($repoOwner: String!, $repoName: String!) {
+        repository(owner: $repoOwner, name: $repoName) {
+          sshUrl
+          url
+        }
+      }
+    ' | tr -d '\n' | tr -s ' '
+  )
+
+  function __graphql_urls() {
+    graphql "$queryString" \
+    -f "repoOwner=$repoOwner" \
+    -f "repoName=$repoName" \
+    --hostname "$repoHost" \
+    --jq '.data.repository.[]' \
+    --cache 60s
+  }
+
+  local -a urls=()
+  local aURL
+  while IFS= read aURL; do
+    if [[ ${urls[(Ie)$aURL]} -lt 1 ]]; then
+      urls=($urls $aURL)
+    fi
+    if [[ "$aURL" =~ ^https?:// ]] && ! [[ "$aURL" =~ \.git$ ]]; then
+      if [[ ${urls[(Ie)${aURL}.git]} -lt 1 ]]; then
+        urls=($urls "${aURL}.git")
+      fi
+    fi
+  done < <( __graphql_urls )
+
+  for aURL in $urls; do
+    echo "$aURL"
+  done
+}
+
+function remoteBranchExists() {
+  requireCommand git
+
+  local -r remoteName="$1"
+  local -r branchName="$2"
+  if git ls-remote --quiet --exit-code "$remoteName" "$branchName" >/dev/null 2>/dev/null; then
+    return 0
+  fi
+  return 1
+}
+
 function secondsToReadable() {
   local -i seconds=$1
 
@@ -249,26 +347,142 @@ function secondsToReadable() {
   echo $days days $hours hours $minutes minutes $seconds seconds
 }
 
-function _gh() {
-  local -r -a ghArguments=($@)
+function _exec() {
+  local -r execCommandName="$1"
+  shift
+  local -r -a execCommandArguments=($@)
   if isVerbose; then
     set -x
-    gh $ghArguments
+    "$execCommandName" $execCommandArguments
     { set +x; } 2>/dev/null
   else
-    gh $ghArguments
+    "$execCommandName" $execCommandArguments
   fi
 }
 
+function _gh() {
+  _exec gh $@
+}
+
 function _git() {
-  local -r -a gitArguments=($@)
-  if isVerbose; then
-    set -x
-    git $gitArguments
-    { set +x; } 2>/dev/null
+  _exec git $@
+}
+
+function __assert_consistentRepositoryArguments() {
+  if [[ -z "${commonParsedArguments[repository]}" ]]; then
+    if [[ -z "$commonParsedArguments[repositoryHost]" ]] && \
+       [[ -z "$commonParsedArguments[repositoryOwner]" ]] && \
+       [[ -z "$commonParsedArguments[repositoryName]" ]]; then
+      return 0
+    fi
   else
-    git $gitArguments
+    if [[ -n "$commonParsedArguments[repositoryHost]" ]] && \
+       [[ -n "$commonParsedArguments[repositoryOwner]" ]] && \
+       [[ -n "$commonParsedArguments[repositoryName]" ]]; then
+      return 0
+    fi
   fi
+  assertionFailed "Inconsistent parsed arguments for repository."  ${(%):-%I}
+}
+
+# Testable Subcommands
+################################################################################
+
+## First argument must be query.
+function graphql() {
+  [[ ${#@[@]} -gt 0 ]] || fatalError "Missing query."
+
+  local -r theQuery="$1"
+  shift
+  _gh api graphql -f "query=$theQuery" $@
+}
+
+function graphql-escape-string() {
+  local -r rSol='\'
+  local -r rawString="${1:-}"
+  local uniChar
+  local uniHex
+  local -i scalarValue
+  local escaped=""
+  for uniChar in ${(s::)rawString}; do
+    uniHex=$(printf '%x' "'$uniChar")
+    scalarValue=$(( 16#$uniHex + 0 ))
+    if (( $scalarValue == 0x08 )); then
+      escaped+="${rSol}b"
+    elif (( $scalarValue == 0x09 )); then
+      escaped+="${rSol}t"
+    elif (( $scalarValue == 0x0A )); then
+      escaped+="${rSol}n"
+    elif (( $scalarValue == 0x0C )); then
+      escaped+="${rSol}f"
+    elif (( $scalarValue == 0x0D )); then
+      escaped+="${rSol}r"
+    elif (( $scalarValue == 0x22 )); then
+      escaped+="${rSol}\""
+    elif (( $scalarValue == 0x5C )); then
+      escaped+="${rSol}${rSol}"
+    elif (( $scalarValue < 0x20 )); then
+      escaped+=$(printf '\\u%04X' "$scalarValue")
+    elif (( $scalarValue >= 0x7F && $scalarValue <= 0xFFFF )); then
+      escaped+=$(printf '\\u%04X' "$scalarValue")
+    elif (( $scalarValue > 0xFFFF )); then
+      escaped+=$(printf '\\u{%X}' "$scalarValue")
+    else
+      escaped+="${uniChar}"
+    fi
+  done
+  printf '%s' "$escaped"
+}
+
+## Shortcut for `gh api graphql --input`
+function graphql-input() {
+  [[ ${#@[@]} -gt 0 ]] || fatalError "Missing input specifier."
+
+  local -r inputSpecifier="$1"
+  shift
+  _gh api graphql --input "$inputSpecifier" $@
+}
+
+function json-escape-string() {
+  local -r rSol='\'
+  local -r rawString="${1:-}"
+  local uniChar
+  local uniHex
+  local -i scalarValue
+  local -i spHigh
+  local -i spLow
+  local escaped=""
+  for uniChar in ${(s::)rawString}; do
+    uniHex=$(printf '%x' "'$uniChar")
+    scalarValue=$(( 16#$uniHex + 0 ))
+    if (( $scalarValue == 0x08 )); then
+      escaped+="${rSol}b"
+    elif (( $scalarValue == 0x09 )); then
+      escaped+="${rSol}t"
+    elif (( $scalarValue == 0x0A )); then
+      escaped+="${rSol}n"
+    elif (( $scalarValue == 0x0C )); then
+      escaped+="${rSol}f"
+    elif (( $scalarValue == 0x0D )); then
+      escaped+="${rSol}r"
+    elif (( $scalarValue == 0x22 )); then
+      escaped+="${rSol}\""
+    elif (( $scalarValue == 0x5C )); then
+      escaped+="${rSol}${rSol}"
+    elif (( $scalarValue < 0x20 )); then
+      escaped+=$(printf '\\u%04X' "$scalarValue")
+    elif (( $scalarValue >= 0x7F && $scalarValue <= 0xFFFF )); then
+      escaped+=$(printf '\\u%04X' "$scalarValue")
+    elif (( $scalarValue > 0xFFFF )); then
+      # Calculate surrogate pair...
+      spHigh=$(( 0xD800 + ( ($scalarValue - 0x10000) >> 10 ) ))
+      spLow=$(( 0xDC00 + ( ($scalarValue - 0x10000) & 0x3FF ) ))
+      escaped+="$(printf '\\u%04X\\u%04X' $spHigh $spLow)"
+    else
+      escaped+="${uniChar}"
+    fi
+  done
+  printf '%s' "$escaped"
 }
 
 # Subcommands
@@ -312,6 +526,7 @@ _COMMIT_IS_VERIFIED_HELP_
     withExitCode="true"
   fi
 
+  __assert_consistentRepositoryArguments
   local specifiedRepository="${commonParsedArguments[repository]}"
   if [[ -z "$specifiedRepository" ]]; then
     specifiedRepository="$(get-owner-and-repo-name)"
@@ -332,31 +547,22 @@ _COMMIT_IS_VERIFIED_HELP_
 }
 
 function create-verified-commit() {
-  # Procedure:
-  #   1. Create a local commit which may not be signed.
-  #   2. Push the commit to temporary ref.
-  #   3. Create a remote commit through GitHub API which can automatically sign the commit.
-  #   4. Clean up (post-processing).
-  #
-  # References:
-  #   https://qiita.com/ogukei/items/243a0786e46756faa9a8
-  #   https://github.com/renovatebot/renovate/blob/6942e2a6b439ead0a0c2d33b0aec37cca0701578/lib/util/git/index.ts#L1658-L1674
-
   if shouldViewHelp; then
     viewSubcommandHelp create-verified-commit
     cat <<_CREATE_VERIFIED_COMMIT_HELP_
 [Options]
     --add:
         Add files to be staged before commit.
-        This option is equal to '-a' in \`git commit -a\`.
     --allow-empty:
         Enable to commit no files changed.
     --branch <string>:
         Specify branch name. This script checks out the branch after commit if necessary.
+    --keep-stash:
+        If true, the file changes which are pushed to stash won't be dropped. (Default: false)
     -m <string>, --message=<string>:
         Commit message.
     --remote=<string>:
-        Remote name. (Default: origin)
+        Remote name. (Default: The name of current upstream)
 
 [Examples]
     $commandName create-verified-commit -m "Commit Message."
@@ -373,8 +579,21 @@ _CREATE_VERIFIED_COMMIT_HELP_
     -add \
     -allow-empty \
     -branch: \
+    -keep-stash \
     m: -message:=m \
     -remote:
+
+  __assert_consistentRepositoryArguments
+  local repoHost="${commonParsedArguments[repositoryHost]}"
+  local repoOwner="${commonParsedArguments[repositoryOwner]}"
+  local repoName="${commonParsedArguments[repositoryName]}"
+  if [[ -z "$repoName" ]]; then
+    local -r ownerAndName=$(get-owner-and-repo-name)
+    repoHost="github.com"
+    repoOwner="${ownerAndName%%/*}"
+    repoName="${ownerAndName##*/}"
+  fi
+  verbosePrint "Target repository: ${repoHost}/${repoOwner}/${repoName}"
 
   local addFiles="false"
   if [[ -n "${localParsedArguments[(i)--add]}" ]]; then
@@ -395,114 +614,143 @@ _CREATE_VERIFIED_COMMIT_HELP_
   else
     branchName="$currentBranchName"
   fi
-  if [[ -z "$branchName" ]]; then
-    fatalError "No branch name was given nor detected."
-  fi
+  [[ -n "$branchName" ]] || fatalError "No branch name was given nor detected."
   verbosePrint "Target branch name: $branchName (Current branch: $currentBranchName)"
 
-  if [[ "$branchName" != "$currentBranchName" ]] && branchExists "$branchName"; then
-    fatalError "Branch '${branchName}' is not a current branch and already exists."
+  local keepStash="false"
+  if [[ -n "${localParsedArguments[(i)--keep-stash]}" ]]; then
+    keepStash="true"
   fi
-
-  local -r jobUUID=$(uuidgen)
-  local -r tmpBranchName="gh-helper-tmp-${branchName}-${jobUUID}"
-  local -r tmpRef="refs/gh-helper-tmp/branches/${branchName}-${jobUUID}"
+  verbosePrint "Keep stash: $keepStash"
 
   local commitMessage=""
   if [[ -n "${localParsedArguments[(i)-m]}" ]]; then
     commitMessage="${localParsedArguments[-m]#=}"
   fi
-  if [[ -z "$commitMessage" ]]; then
-    fatalError "Missing commit message."
-  fi
+  [[ -n "$commitMessage" ]] || fatalError "Missing commit message."
+  local -r commitMessageHeadline="$(print -r -- "$commitMessage" | head -n 1)"
+  local -r commitMessageBody="$(print -r -- "$commitMessage" | awk 'NR > 1')"
 
   local remoteName="$(git config --get "branch.${currentBranchName}.remote")"
   if [[ -n "${localParsedArguments[(i)--remote]}" ]]; then
     remoteName="${localParsedArguments[--remote]#=}"
   fi
-  if [[ -z "$remoteName" ]]; then
-    fatalError "Missing remote name."
-  fi
-  if ! git remote get-url "$remoteName" >/dev/null 2>/dev/null; then
-    fatalError "No remote '${remoteName}'."
-  fi
+  [[ -n "$remoteName" ]] || fatalError "Missing remote name."
 
-  local specifiedRepository="${commonParsedArguments[repository]}"
-  if [[ -z "$specifiedRepository" ]]; then
-    specifiedRepository="$(get-owner-and-repo-name)"
+  local remoteURL; remoteURL="$(git remote get-url "$remoteName")"
+  [[ -n "$remoteURL" ]] || fatalError "No URL for remote \"${remoteName}\"."
+
+  local possibleURLs; possibleURLs="$(possibleURLsForRepo "$repoHost" "$repoOwner" "$repoName")"
+  if [[ ${${(fL)possibleURLs}[(Ie)${(L)remoteURL}]} -lt 1 ]]; then 
+    printWarning "Remote URL unmatched: '${remoteURL}' is not found in possible URLs for this repository. Some errors may occur."
   fi
 
   # pre-check
   if ! isTrue "$allowEmpty"; then
     if isTrue "$addFiles"; then
-      if git diff --exit-code; then
+      if git diff --exit-code --quiet && git diff --exit-code --staged --quiet; then
         fatalError "No changed files."
       fi
     else
-      if git diff --exit-code --staged; then
+      if git diff --exit-code --staged --quiet; then
         fatalError "No changed files."
       fi
     fi
   fi
 
-  local -a gitCommitArguments=()
-  if isTrue "$addFiles"; then
-    gitCommitArguments=($gitCommitArguments --all)
-  fi
-  if isTrue "$allowEmpty"; then
-    gitCommitArguments=($gitCommitArguments --allow-emtpy)
-  fi
-  gitCommitArguments=($gitCommitArguments "--message=$commitMessage")
-
+  _git fetch "$remoteName"
   if [[ "$branchName" != "$currentBranchName" ]]; then
-    _git branch --quiet "$branchName"
+    if branchExists "$branchName"; then
+      fatalError "Branch '${branchName}' is not a head branch and already exists."
+    fi
+    _git switch --create "$branchName"
   fi
-  _git checkout --quiet -b "$tmpBranchName"
-  _git commit --quiet $gitCommitArguments
+  if ! remoteBranchExists "$remoteName" "$branchName"; then
+    _git push "$remoteName" "${branchName}:${branchName}"
+  fi
 
-  local -r latestCommitHash=$(git rev-parse "$tmpBranchName")
-  local -r treeHash=$(git rev-parse "${tmpBranchName}^{tree}")
-  local -r parentHash=$(git rev-parse "${tmpBranchName}^")
+  local -r localHeadCommitHash=$(git rev-parse "$branchName")
+  local -r remoteHeadCommitHash=$(git ls-remote "$remoteName" "refs/heads/${branchName}" | awk '{print $1}')
+  if [[ "$localHeadCommitHash" != "$remoteHeadCommitHash" ]]; then
+    fatalError "Unmatched HEAD. Try to pull first."
+  fi
 
-  _git update-ref "$tmpRef" "$latestCommitHash"
-  _git push --quiet "$remoteName" --force "$tmpRef"
+  local -r mutationQuery='
+    mutation (
+      $ownerAndName: String!,
+      $branchName: String!,
+      $commitMessageHeadline: String!,
+      $commitMessageBody: String,
+      $headCommitHash: GitObjectID!,
+      $fileChanges: FileChanges!
+    ) {
+      createCommitOnBranch(input: {
+        branch: {
+          repositoryNameWithOwner: $ownerAndName,
+          branchName: $branchName
+        },
+        message: {
+          headline: $commitMessageHeadline,
+          body: $commitMessageBody
+        },
+        expectedHeadOid: $headCommitHash,
+        fileChanges: $fileChanges
+      }) {
+        commit {
+          oid
+        }
+      }
+    }
+  '
 
-  local -r newCommitHash=$(
-    _gh api "repos/${specifiedRepository}/git/commits" \
-      -f "message=${commitMessage}" \
-      -f "tree=${treeHash}" \
-      -F "parents[]=${parentHash}" \
-      --jq '.sha'
+  verbosePrint "Generating GraphQL query..."
+  local -r queryJSONFile=$(mktemp)
+  {
+    print -rn -- '{'
+
+    # Query
+    printf '"query":"%s",' "$(json-escape-string "$(print -rn -- "$mutationQuery" | tr -d '\n' | tr -s ' ')")"
+    # /End of Query
+
+    # Variables
+    print -rn -- '"variables":{'
+    printf '"ownerAndName":"%s",' "$(json-escape-string "${repoOwner}/${repoName}")"
+    printf '"branchName":"%s",' "$(json-escape-string "$branchName")"
+    printf '"commitMessageHeadline":"%s",' "$(json-escape-string "$commitMessageHeadline")"
+    printf '"commitMessageBody":"%s",' "$(json-escape-string "$commitMessageBody")"
+    printf '"headCommitHash":"%s",' "$(json-escape-string "$remoteHeadCommitHash")"
+    print -rn -- '"fileChanges":'
+    if isTrue "$addFiles"; then
+      show-graphql-file-changes --add --json
+    else
+      show-graphql-file-changes --json
+    fi
+    print -rn -- '}'
+    # /End of Variables
+
+    print -rn -- '}'
+  } >"$queryJSONFile"
+
+  local queryResult=""
+  queryResult=$(
+    graphql-input "$queryJSONFile" \
+    --hostname "$repoHost" \
+    --jq '.data.createCommitOnBranch.commit.oid'
   )
-  if ! [[ "$newCommitHash" =~ ^[0-9A-Fa-f]+$ ]]; then
-    fatalError "Unexpected commit haash. (The latest commit hash is ${latestCommit}; Received commit hash is ${newCommitHash}.)"
+  rm -f "$queryJSONFile" || true
+
+  if ! [[ "$queryResult" =~ ^[0-9A-Fa-f]+$ ]]; then
+    fatalError "Unexpected commit hash: $queryResult"
   fi
 
-  local -r remoteNewRef="refs/heads/${branchName}"
-  if git ls-remote --exit-code "$remoteName" "$remoteNewRef" >/dev/null; then
-    _gh api \
-      --method PATCH \
-      "repos/${specifiedRepository}/git/${remoteNewRef}" \
-      -f "sha=${newCommitHash}" \
-      -F "force=true" \
-      --jq .object.sha
-  else
-    _gh api \
-      --method POST \
-      "repos/${specifiedRepository}/git/refs" \
-      -f "ref=${remoteNewRef}" \
-      -f "sha=${newCommitHash}" \
-      -F "force=true" \
-      --jq .object.sha
-  fi
+  _git stash push --quiet --staged --message "Back up: $commitMessage"
+  _git fetch --quiet "$remoteName" "$branchName"
+  _git merge --quiet "${remoteName}/${branchName}"
+  echo "$queryResult"
 
-  _git fetch --quiet "${remoteName}"
-  _git checkout --quiet "${remoteName}/${branchName}"
-  _git push --quiet . "HEAD:${branchName}"
-  _git checkout --quiet "$branchName"
-  _git push --quiet "$remoteName" --delete "$tmpRef"
-  _git branch --quiet -D "$tmpBranchName"
-  _git update-ref -d "$tmpRef"
+  if ! isTrue "$keepStash"; then
+    _git stash drop --quiet
+  fi
 }
 
 function get-owner() {
@@ -511,7 +759,11 @@ function get-owner() {
     return 0
   fi
 
-  pass repo view --json owner --jq .owner.login
+  local -r cacheFile="${cacheDirectory}/repoOwner"
+  if [[ ! -f "$cacheFile" ]]; then
+    pass repo view --json owner --jq .owner.login >"$cacheFile"
+  fi
+  cat "$cacheFile"
 }
 
 function get-owner-and-repo-name() {
@@ -520,7 +772,21 @@ function get-owner-and-repo-name() {
     return 0
   fi
 
-  pass repo view --json nameWithOwner --jq .nameWithOwner
+  declare -r cacheFile="${cacheDirectory}/repoOwnerAndName"
+  if [[ ! -f "$cacheFile" ]]; then
+    if [[ -f "${cacheDirectory}/repoOwner" ]] && [[ -f "${cacheDirectory}/repoName" ]]; then
+      printf "%s/%s" $(cat "${cacheDirectory}/repoOwner}") $(cat "${cacheDirectory}/repoName") >"$cacheFile"
+    else
+      local ownerAndName; ownerAndName="$(pass repo view --json nameWithOwner --jq .nameWithOwner)"
+      local -r -a ownerAndNameSplitted=(${(ps:/:)ownerAndName})
+      [[ ${#ownerAndNameSplitted[@]} -eq 2 ]] || fatalError "Unexpected value for 'nameWithOwner': ${ownerAndName}"
+
+      echo "$ownerAndName" >"$cacheFile"
+      echo "${ownerAndNameSplitted[1]}" >"${cacheDirectory}/repoOwner"
+      echo "${ownerAndNameSplitted[2]}" >"${cacheDirectory}/repoName"
+    fi
+  fi
+  cat "$cacheFile"
 }
 
 function get-repo-name() {
@@ -529,7 +795,11 @@ function get-repo-name() {
     return 0
   fi
 
-  pass repo view --json name --jq .name
+  local -r cacheFile="${cacheDirectory}/repoName"
+  if [[ ! -f "$cacheFile" ]]; then
+    pass repo view --json name --jq .name >"$cacheFile"
+  fi
+  cat "$cacheFile"
 }
 
 function merge-pr() {
@@ -569,14 +839,8 @@ _MERGE_PR_HELP_
 
   ## Parse Arguments
 
-  local -a originalArguments=($@)
-  local -a thisArguments=($originalArguments)
-  local -r -i indexOfDoubleDash=${originalArguments[(ie)--]}
-  local -a ghPRMergeArguments=()
-  if [[ $indexOfDoubleDash -le ${#originalArguments[@]} ]]; then
-    thisArguments=(${originalArguments[1, $(( $indexOfDoubleDash - 1 ))]})
-    ghPRMergeArguments=(${originalArguments[$(( $indexOfDoubleDash + 1 )), -1]})
-  fi
+  local -a thisArguments=($commandArgumentsBeforeDoubleDash)
+  local -a ghPRMergeArguments=($commandArgumentsAfterDoubleDash)
 
   # If no merge method is specified, select `--merge`.
   local -r -a availableMergeMethodOptions=(
@@ -863,7 +1127,11 @@ _MERGE_PR_HELP_
       verbosePrint "Checks have passed, but PR isn't merged because '--dry-run' is specified."
     else
       verbosePrint "Merging the PR..."
-      _gh pr merge "$prID" $ghPRMergeArguments
+      if isTrue $(_gh pr view "$prID" --json closed --jq .closed); then
+        printWarning "$prID has been already closed."
+      else
+        _gh pr merge "$prID" $ghPRMergeArguments
+      fi
     fi
     return 0
   ;;
@@ -901,6 +1169,174 @@ function pass() {
   _gh $ghArguments
 }
 
+function show-graphql-file-changes() {
+  if shouldViewHelp; then
+    viewSubcommandHelp create-verified-commit
+    cat <<_GRAPHQL_FILE_CHANGES_HELP_
+[Options]
+    --add:
+        Add files to be staged before showing the description. (Default: false)
+    --json:
+        Let output format be JSON. (Default: false)
+    -o/--output <file>:
+        Put the result to the file at the specified path.
+        "-" means standard output.
+_GRAPHQL_FILE_CHANGES_HELP_
+  fi
+
+  requireCommand git
+  requireCommand base64
+
+  local -A localParsedArguments=()
+  zparseopts -D -E -M -A localParsedArguments -- \
+    -add \
+    -json \
+    o: -output:=o
+
+  local addFiles="false"
+  if [[ -n "${localParsedArguments[(i)--add]}" ]]; then
+    addFiles="true"
+  fi
+  verbosePrint "Add files: $addFiles"
+
+  local jsonFormat="false"
+  if [[ -n "${localParsedArguments[(i)--json]}" ]]; then
+    jsonFormat="true"
+  fi
+  verbosePrint "JSON: $jsonFormat"
+
+  local outputFilePath="-"
+  if [[ -n "${localParsedArguments[(i)-o]}" ]]; then
+    outputFilePath="${${localParsedArguments[-o]#=}:A}"
+  fi
+  if [[ "$outputFilePath" != "-" ]] && [[ -f "$outputFilePath" ]]; then
+    fatalError "File already exists at '${outputFilePath}'."
+  fi
+  verbosePrint "Output: $outputFilePath"
+
+  local -r repoRootDir="$(git rev-parse --show-toplevel)"
+  verbosePrint "Changing working directory to '${repoRootDir}'..."
+  cd "$repoRootDir"
+
+  if isTrue "$addFiles"; then
+    _git add .
+  fi
+
+  local -a additions=()
+  local -a deletions=()
+  local -r diffOutput=$(git diff --staged --name-status -z)
+  local -a -r diffOutputArray=(${(ps:\0:)diffOutput})
+  local -i -r diffOutputCount=${#diffOutputArray}
+  local -i ii=1
+  local diffStatus
+  while true; do
+    if [[ $ii -gt $diffOutputCount ]]; then
+      break
+    fi
+
+    diffStatus=${diffOutputArray[$ii]}
+    case "$diffStatus" in
+    A | M)
+      [[ $ii -lt $diffOutputCount ]] ||  fatalError "Missing file path for '${diffStatus}'."
+      ii=$(( $ii + 1 ))
+      additions=($additions "${diffOutputArray[$ii]}")
+    ;;
+    D)
+      [[ $ii -lt $diffOutputCount ]] ||  fatalError "Missing file path for '${diffStatus}'."
+      ii=$(( $ii + 1 ))
+      deletions=($deletions "${diffOutputArray[$ii]}")
+    ;;
+    R*)
+      [[ $(( $ii + 2 )) -le $diffOutputCount ]] ||  fatalError "Missing file path(s) for '${diffStatus}'."
+      ii=$(( $ii + 1 ))
+      deletions=($deletions "${diffOutputArray[$ii]}")
+      ii=$(( $ii + 1 ))
+      additions=($additions "${diffOutputArray[$ii]}")
+    ;;
+    *)
+      fatalError "Unsupported status: '${diffStatus}'"
+    ;;
+    esac
+    ii=$(( $ii + 1 ))
+  done
+
+  local -r -a allTargetFiles=($additions $deletions)
+  local aFilePath
+  for aFilePath in $allTargetFiles; do
+    if ! git diff --exit-code --quiet -- "$aFilePath"; then
+      fatalError "File at '${aFilePath}' is modified after the file was staged."
+    fi
+  done
+
+  function __escape() {
+    local -r rawString="$1"
+    if isTrue "$jsonFormat"; then
+      json-escape-string "$rawString"
+    else
+      graphql-escape-string "$rawString"
+    fi
+  }
+
+  function __key() {
+    local -r keyString="$1"
+    if isTrue "$jsonFormat"; then
+      print -rn -- "\"$(__escape "$keyString")\""
+    else
+      print -rn -- "$keyString"
+    fi
+  }
+
+  function __base64() {
+    cat "$1" | base64 -w 0 | tr -d '\n'
+  }
+
+
+  additions=(${(o)additions})
+  deletions=(${(o)deletions})
+  local -r -i numberOfAdditions=${#additions[@]}
+  local -r -i numberOfDeletions=${#deletions[@]}
+  local -r tmpFile=$(mktemp)
+  {
+    echo '{'
+    print -r -- "  $(__key additions): ["
+    for (( ii=1; ii <= $numberOfAdditions; ii++ )); do
+      aFilePath="${additions[$ii]}"
+      echo '    {'
+      echo "      $(__key path): \"$(__escape "$aFilePath")\","
+      printf '      %s: "' "$(__key contents)"
+      __base64 "$aFilePath"
+      print -r -- '"'
+      if (( $ii == $numberOfAdditions )); then
+        echo '    }'
+      else
+        echo '    },'
+      fi
+    done
+    echo '  ],'
+    print -r -- "  $(__key deletions): ["
+    for (( ii=1; ii <= $numberOfDeletions; ii++ )); do
+      aFilePath="${deletions[$ii]}"
+      echo '    {'
+      echo "      $(__key path): \"$(__escape "$aFilePath")\""
+      if (( $ii == $numberOfDeletions )); then
+        echo '    }'
+      else
+        echo '    },'
+      fi
+    done
+    echo '  ]'
+    echo "}"
+  } >"$tmpFile"
+
+  if [[ "$outputFilePath" = "-" ]]; then
+    cat "$tmpFile"
+    rm -f "$tmpFile" || true
+  else
+    mv "$tmpFile" "$outputFilePath"
+  fi
+}
+
+
 function view-help() {
   viewHelp
 }
@@ -914,11 +1350,26 @@ if [[ -z "$subcommandName" ]]; then
   exit 0
 fi
 
-if [[ -z "${subcommands[(i)$subcommandName]}" ]]; then
+if [[ -z "${subcommands[(i)$subcommandName]}" ]] && [[ ${testableSubcommands[(Ie)$subcommandName]} -lt 1 ]]; then
   printError "Unexpected subcommand name: $subcommandName"
   viewHelp 1>&2
   exit 1
 fi
 
+function () {
+  if isVerbose; then
+    printInfo "Subcommand: $subcommandName"
+    local aKey;
+    for aKey in ${(@ok)commonParsedArguments}; do
+      printInfo "Common Argument '${aKey}': ${commonParsedArguments[$aKey]}"
+    done
+    printInfo "Whole subcommand arguments: ${(j: :)commandArguments}"
+    printInfo "Arguments before double-dash: ${(j: :)commandArgumentsBeforeDoubleDash}"
+    printInfo "Arguments after double-dash: ${(j: :)commandArgumentsAfterDoubleDash}"
+  fi
+}
+
 requireCommand gh "See https://cli.github.com/"
 $subcommandName $commandArguments
+
+rm -rf "$cacheDirectory" || true
