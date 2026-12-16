@@ -268,15 +268,19 @@ function possibleURLsForRepo() {
   local -r repoOwner="$2"
   local -r repoName="$3"
 
-  function __graphql_urls() {
-    graphql '
+  local -r queryString=$(
+    print -- '
       query($repoOwner: String!, $repoName: String!) {
         repository(owner: $repoOwner, name: $repoName) {
           sshUrl
           url
         }
       }
-    ' \
+    ' | tr -d '\n' | tr -s ' '
+  )
+
+  function __graphql_urls() {
+    graphql "$queryString" \
     -f "repoOwner=$repoOwner" \
     -f "repoName=$repoName" \
     --hostname "$repoHost" \
@@ -543,16 +547,6 @@ _COMMIT_IS_VERIFIED_HELP_
 }
 
 function create-verified-commit() {
-  # Procedure:
-  #   1. Create a local commit which may not be signed.
-  #   2. Push the commit to temporary ref.
-  #   3. Create a remote commit through GitHub API which can automatically sign the commit.
-  #   4. Clean up (post-processing).
-  #
-  # References:
-  #   https://qiita.com/ogukei/items/243a0786e46756faa9a8
-  #   https://github.com/renovatebot/renovate/blob/6942e2a6b439ead0a0c2d33b0aec37cca0701578/lib/util/git/index.ts#L1658-L1674
-
   if shouldViewHelp; then
     viewSubcommandHelp create-verified-commit
     cat <<_CREATE_VERIFIED_COMMIT_HELP_
@@ -563,6 +557,8 @@ function create-verified-commit() {
         Enable to commit no files changed.
     --branch <string>:
         Specify branch name. This script checks out the branch after commit if necessary.
+    --keep-stash:
+        If true, the file changes which are pushed to stash won't be dropped. (Default: false)
     -m <string>, --message=<string>:
         Commit message.
     --remote=<string>:
@@ -583,8 +579,21 @@ _CREATE_VERIFIED_COMMIT_HELP_
     -add \
     -allow-empty \
     -branch: \
+    -keep-stash \
     m: -message:=m \
     -remote:
+
+  __assert_consistentRepositoryArguments
+  local repoHost="${commonParsedArguments[repositoryHost]}"
+  local repoOwner="${commonParsedArguments[repositoryOwner]}"
+  local repoName="${commonParsedArguments[repositoryName]}"
+  if [[ -z "$repoName" ]]; then
+    local -r ownerAndName=$(get-owner-and-repo-name)
+    repoHost="github.com"
+    repoOwner="${ownerAndName%%/*}"
+    repoName="${ownerAndName##*/}"
+  fi
+  verbosePrint "Target repository: ${repoHost}/${repoOwner}/${repoName}"
 
   local addFiles="false"
   if [[ -n "${localParsedArguments[(i)--add]}" ]]; then
@@ -605,114 +614,139 @@ _CREATE_VERIFIED_COMMIT_HELP_
   else
     branchName="$currentBranchName"
   fi
-  if [[ -z "$branchName" ]]; then
-    fatalError "No branch name was given nor detected."
-  fi
+  [[ -n "$branchName" ]] || fatalError "No branch name was given nor detected."
   verbosePrint "Target branch name: $branchName (Current branch: $currentBranchName)"
 
-  if [[ "$branchName" != "$currentBranchName" ]] && branchExists "$branchName"; then
-    fatalError "Branch '${branchName}' is not a current branch and already exists."
+  local keepStash="false"
+  if [[ -n "${localParsedArguments[(i)--keep-stash]}" ]]; then
+    keepStash="true"
   fi
-
-  local -r jobUUID=$(uuidgen)
-  local -r tmpBranchName="gh-helper-tmp-${branchName}-${jobUUID}"
-  local -r tmpRef="refs/gh-helper-tmp/branches/${branchName}-${jobUUID}"
+  verbosePrint "Keep stash: $keepStash"
 
   local commitMessage=""
   if [[ -n "${localParsedArguments[(i)-m]}" ]]; then
     commitMessage="${localParsedArguments[-m]#=}"
   fi
-  if [[ -z "$commitMessage" ]]; then
-    fatalError "Missing commit message."
-  fi
+  [[ -n "$commitMessage" ]] || fatalError "Missing commit message."
+  local -r commitMessageHeadline="$(print -r -- "$commitMessage" | head -n 1)"
+  local -r commitMessageBody="$(print -r -- "$commitMessage" | awk 'NR > 1')"
 
   local remoteName="$(git config --get "branch.${currentBranchName}.remote")"
   if [[ -n "${localParsedArguments[(i)--remote]}" ]]; then
     remoteName="${localParsedArguments[--remote]#=}"
   fi
-  if [[ -z "$remoteName" ]]; then
-    fatalError "Missing remote name."
-  fi
-  if ! git remote get-url "$remoteName" >/dev/null 2>/dev/null; then
-    fatalError "No remote '${remoteName}'."
-  fi
+  [[ -n "$remoteName" ]] || fatalError "Missing remote name."
 
-  local specifiedRepository="${commonParsedArguments[repository]}"
-  if [[ -z "$specifiedRepository" ]]; then
-    specifiedRepository="$(get-owner-and-repo-name)"
+  local remoteURL; remoteURL="$(git remote get-url "$remoteName")"
+  [[ -n "$remoteURL" ]] || fatalError "No URL for remote \"${remoteName}\"."
+
+  local possibleURLs; possibleURLs="$(possibleURLsForRepo "$repoHost" "$repoOwner" "$repoName")"
+  if [[ ${${(fL)possibleURLs}[(Ie)${(L)remoteURL}]} -lt 1 ]]; then 
+    printWarning "Remote URL unmatched: '${remoteURL}' is not found in possible URLs for this repository. Some errors may occur."
   fi
 
   # pre-check
   if ! isTrue "$allowEmpty"; then
     if isTrue "$addFiles"; then
-      if git diff --exit-code; then
+      if git diff --exit-code --quiet && git diff --exit-code --staged --quiet; then
         fatalError "No changed files."
       fi
     else
-      if git diff --exit-code --staged; then
+      if git diff --exit-code --staged --quiet; then
         fatalError "No changed files."
       fi
     fi
   fi
 
-  local -a gitCommitArguments=()
-  if isTrue "$addFiles"; then
-    gitCommitArguments=($gitCommitArguments --all)
-  fi
-  if isTrue "$allowEmpty"; then
-    gitCommitArguments=($gitCommitArguments --allow-emtpy)
-  fi
-  gitCommitArguments=($gitCommitArguments "--message=$commitMessage")
-
+  _git fetch "$remoteName"
   if [[ "$branchName" != "$currentBranchName" ]]; then
-    _git branch --quiet "$branchName"
+    if branchExists "$branchName"; then
+      fatalError "Branch '${branchName}' is not a head branch and already exists."
+    fi
+    _git switch --create "$branchName"
   fi
-  _git checkout --quiet -b "$tmpBranchName"
-  _git commit --quiet $gitCommitArguments
-
-  local -r latestCommitHash=$(git rev-parse "$tmpBranchName")
-  local -r treeHash=$(git rev-parse "${tmpBranchName}^{tree}")
-  local -r parentHash=$(git rev-parse "${tmpBranchName}^")
-
-  _git update-ref "$tmpRef" "$latestCommitHash"
-  _git push --quiet "$remoteName" --force "$tmpRef"
-
-  local -r newCommitHash=$(
-    _gh api "repos/${specifiedRepository}/git/commits" \
-      -f "message=${commitMessage}" \
-      -f "tree=${treeHash}" \
-      -F "parents[]=${parentHash}" \
-      --jq '.sha'
-  )
-  if ! [[ "$newCommitHash" =~ ^[0-9A-Fa-f]+$ ]]; then
-    fatalError "Unexpected commit haash. (The latest commit hash is ${latestCommit}; Received commit hash is ${newCommitHash}.)"
+  if ! remoteBranchExists "$remoteName" "$branchName"; then
+    _git push "$remoteName" "${branchName}:${branchName}"
   fi
 
-  local -r remoteNewRef="refs/heads/${branchName}"
-  if git ls-remote --exit-code "$remoteName" "$remoteNewRef" >/dev/null; then
-    _gh api \
-      --method PATCH \
-      "repos/${specifiedRepository}/git/${remoteNewRef}" \
-      -f "sha=${newCommitHash}" \
-      -F "force=true" \
-      --jq .object.sha
-  else
-    _gh api \
-      --method POST \
-      "repos/${specifiedRepository}/git/refs" \
-      -f "ref=${remoteNewRef}" \
-      -f "sha=${newCommitHash}" \
-      -F "force=true" \
-      --jq .object.sha
+  local -r localHeadCommitHash=$(git rev-parse "$branchName")
+  local -r remoteHeadCommitHash=$(git ls-remote "$remoteName" "refs/heads/${branchName}" | awk '{print $1}')
+  if [[ "$localHeadCommitHash" != "$remoteHeadCommitHash" ]]; then
+    fatalError "Unmatched HEAD. Try to pull first."
   fi
 
-  _git fetch --quiet "${remoteName}"
-  _git checkout --quiet "${remoteName}/${branchName}"
-  _git push --quiet . "HEAD:${branchName}"
-  _git checkout --quiet "$branchName"
-  _git push --quiet "$remoteName" --delete "$tmpRef"
-  _git branch --quiet -D "$tmpBranchName"
-  _git update-ref -d "$tmpRef"
+  local -r mutationQuery='
+    mutation (
+      $ownerAndName: String!,
+      $branchName: String!,
+      $commitMessageHeadline: String!,
+      $commitMessageBody: String,
+      $headCommitHash: GitObjectID!,
+      $fileChanges: FileChanges!
+    ) {
+      createCommitOnBranch(input: {
+        branch: {
+          repositoryNameWithOwner: $ownerAndName,
+          branchName: $branchName
+        },
+        message: {
+          headline: $commitMessageHeadline,
+          body: $commitMessageBody
+        },
+        expectedHeadOid: $headCommitHash,
+        fileChanges: $fileChanges
+      }) {
+        commit {
+          oid
+        }
+      }
+    }
+  '
+
+  verbosePrint "Generating GraphQL query..."
+  local -r queryJSONFile=$(mktemp)
+  {
+    print -rn -- '{'
+
+    # Query
+    printf '"query":"%s",' "$(json-escape-string "$(print -rn -- "$mutationQuery" | tr -d '\n' | tr -s ' ')")"
+    # /End of Query
+
+    # Variables
+    print -rn -- '"variables":{'
+    printf '"ownerAndName":"%s",' "$(json-escape-string "${repoOwner}/${repoName}")"
+    printf '"branchName":"%s",' "$(json-escape-string "$branchName")"
+    printf '"commitMessageHeadline":"%s",' "$(json-escape-string "$commitMessageHeadline")"
+    printf '"commitMessageBody":"%s",' "$(json-escape-string "$commitMessageBody")"
+    printf '"headCommitHash":"%s",' "$(json-escape-string "$remoteHeadCommitHash")"
+    print -rn -- '"fileChanges":'
+    if isTrue "$addFiles"; then
+      show-graphql-file-changes --add --json
+    else
+      show-graphql-file-changes --json
+    fi
+    print -rn -- '}'
+    # /End of Variables
+
+    print -rn -- '}'
+  } >"$queryJSONFile"
+
+  local queryResult=""
+  queryResult=$(graphql-input "$queryJSONFile" --hostname "$repoHost" --jq '.data.commit.oid')
+  rm -f "$queryJSONFile" || true
+
+  if ! [[ "$queryResult" =~ ^[0-9A-Fa-f]+$ ]]; then
+    fatalError "Unexpected commit hash: $queryResult"
+  fi
+
+  _git stash push --quiet --staged --message "Back up: $commitMessage"
+  _git fetch --quiet "$remoteName" "$branchName"
+  _git merge --quiet "${remoteName}/${branchName}"
+  echo "$queryResult"
+
+  if ! isTrue "$keepStash"; then
+    _git stash drop --quiet
+  fi
 }
 
 function get-owner() {
