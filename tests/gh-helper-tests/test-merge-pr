@@ -1,0 +1,50 @@
+#!/usr/bin/env zsh
+
+################################################################################
+# test-merge-pr
+#   © 2026 YOCKOW.
+#     Licensed under MIT License.
+#     See "LICENSE.txt" for more information.
+################################################################################
+
+set -eu
+
+if [[ -v GITHUB_ACTION ]]; then
+  echo "::notice::This test is skipped until the workflow is feasible."
+  return 0
+fi
+
+if [[ "${(L)RUNS_ON_GH_PR}" = "true" ]]; then
+  echo "::notice::This test is skipped on a pull request."
+  return 0
+fi
+
+declare -r baseBranchName="test-merge-pr-base-${UUID}"
+declare -r headBranchName="test-merge-pr-head-${UUID}"
+declare -r testFilename="test-merge-pr-${UUID}.txt"
+
+cd "$REPO_ROOT"
+git checkout "$ORIGINAL_BRANCH_NAME"
+
+git branch "$baseBranchName"
+git push -f "$REMOTE_NAME" "${baseBranchName}:${baseBranchName}"
+
+git switch -c "$headBranchName"
+echo "$UUID" >"$testFilename"
+git add "$testFilename"
+gh-helper create-verified-commit \
+  --branch "$headBranchName" \
+  --remote "$REMOTE_NAME" \
+  --message "DNM: Test \`merge-pr\`."$'\n\n'"Test ID: ${UUID}"
+
+declare prURL
+prURL=$(
+  gh pr create \
+    --base "$baseBranchName" \
+    --head "$headBranchName" \
+    --fill
+)
+
+gh-helper merge-pr "$prURL" --fail-fast -- --delete-branch
+git push "$REMOTE_NAME" --delete "$baseBranchName"
+git checkout "$ORIGINAL_BRANCH_NAME"

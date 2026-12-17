@@ -1,0 +1,79 @@
+#!/usr/bin/env zsh
+
+################################################################################
+# test-show-graphql-file-changes
+#   © 2026 YOCKOW.
+#     Licensed under MIT License.
+#     See "LICENSE.txt" for more information.
+################################################################################
+
+set -u
+
+cd "${ASSETS_DIR}/tests/FileChanges"
+
+echo "New File" >"New File.txt"
+mv "will be renamed.txt" "I've been renamed.txt"
+rm "willBeDeleted.txt"
+echo "Hello, World! Bye!" >"willBeModified.txt"
+git add .
+
+declare -r result=$(gh-helper show-graphql-file-changes)
+declare -r expected="{
+  additions: [
+    {
+      path: \"assets/tests/FileChanges/I've been renamed.txt\",
+      contents: \"$(echo 'Hi, my name is...' | base64)\"
+    },
+    {
+      path: \"assets/tests/FileChanges/New File.txt\",
+      contents: \"$(echo 'New File' | base64)\"
+    },
+    {
+      path: \"assets/tests/FileChanges/willBeModified.txt\",
+      contents: \"$(echo 'Hello, World! Bye!' | base64)\"
+    }
+  ],
+  deletions: [
+    {
+      path: \"assets/tests/FileChanges/will be renamed.txt\"
+    },
+    {
+      path: \"assets/tests/FileChanges/willBeDeleted.txt\"
+    }
+  ]
+}"
+
+SSTAssertStringEqual "$result" "$expected" -l ${(%):-%I}
+
+declare -r resultJSON=$(gh-helper show-graphql-file-changes  --json)
+declare -r expectedJSON="{
+  \"additions\": [
+    {
+      \"path\": \"assets/tests/FileChanges/I've been renamed.txt\",
+      \"contents\": \"$(echo 'Hi, my name is...' | base64)\"
+    },
+    {
+      \"path\": \"assets/tests/FileChanges/New File.txt\",
+      \"contents\": \"$(echo 'New File' | base64)\"
+    },
+    {
+      \"path\": \"assets/tests/FileChanges/willBeModified.txt\",
+      \"contents\": \"$(echo 'Hello, World! Bye!' | base64)\"
+    }
+  ],
+  \"deletions\": [
+    {
+      \"path\": \"assets/tests/FileChanges/will be renamed.txt\"
+    },
+    {
+      \"path\": \"assets/tests/FileChanges/willBeDeleted.txt\"
+    }
+  ]
+}"
+
+SSTAssertStringEqual "$resultJSON" "$expectedJSON" -l ${(%):-%I}
+
+git restore --staged -- .
+git restore -- .
+rm -f "New File.txt"
+rm -f "I've been renamed.txt"

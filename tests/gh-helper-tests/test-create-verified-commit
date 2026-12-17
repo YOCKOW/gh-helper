@@ -1,0 +1,39 @@
+#!/usr/bin/env zsh
+
+################################################################################
+# test-create-verified-commit
+#   © 2026 YOCKOW.
+#     Licensed under MIT License.
+#     See "LICENSE.txt" for more information.
+################################################################################
+
+set -u
+
+if [[ "${(L)RUNS_ON_GH_PR}" = "true" ]]; then
+  echo "::notice::This test is skipped on a pull request."
+  return 0
+fi
+
+declare -r testBranchName="test-create-verified-commit-${UUID}"
+declare -r testFilename="test-${UUID}.txt"
+
+cd "$REPO_ROOT"
+echo "$UUID" >"$testFilename"
+git add "$testFilename"
+gh-helper create-verified-commit \
+  --verbose \
+  --branch "$testBranchName" \
+  --remote "$REMOTE_NAME" \
+  --message "Create verified commit."$'\n\n'"Test ID: ${UUID}"
+
+SSTAssertStringEqual "$(git branch --show-current)" "$testBranchName"  -l ${(%):-%I}
+
+declare -r currentCommitHash="$(git show --format='%H' --no-patch)"
+SSTAssertStringEqual "$(gh-helper commit-is-verified "$currentCommitHash")" 'true'  -l ${(%):-%I}
+
+git checkout "$ORIGINAL_BRANCH_NAME"
+git branch -D "$testBranchName"
+gh api \
+  "repos/$(gh-helper get-owner-and-repo-name)/git/refs/heads/${testBranchName}" \
+  --method DELETE
+

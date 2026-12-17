@@ -1,0 +1,19 @@
+#!/usr/bin/env zsh
+
+################################################################################
+# test-getters
+#   © 2026 YOCKOW.
+#     Licensed under MIT License.
+#     See "LICENSE.txt" for more information.
+################################################################################
+
+set -u
+
+declare -r ownerName="$(gh-helper get-owner)"
+SSTAssertStringEqual "${(U)ownerName}" YOCKOW -l ${(%):-%I}
+
+declare -r repoName="$(gh-helper get-repo-name)"
+SSTAssertStringEqual "${(L)repoName}" gh-helper -l ${(%):-%I}
+
+declare -r ownerAndRepoName="$(gh-helper get-owner-and-repo-name)"
+SSTAssertStringEqual "${ownerAndRepoName}" "${ownerName}/${repoName}" -l ${(%):-%I}
