@@ -1,0 +1,39 @@
+name: "Dummy Tests for `merge-pr`"
+on:
+  pull_request:
+    types:
+      - opened
+    branches:
+      - 'test-merge-pr-**'
+    paths:
+      - 'test-merge-pr-**'
+      - '.github/workflows/*.yml'
+permissions:
+  contents: write
+  pull-requests: write
+jobs:
+  test:
+    strategy:
+      matrix:
+        os:
+          - ubuntu-latest
+          - macOS-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Wait a minute (literally)
+        run: |
+          declare -i ii=59
+          while (( ii >= 0 )); do
+            echo "$ii"
+            ii=$(( $ii - 1 ))
+            sleep 1
+          done
+      - name: Skip
+        if: ${{ 'foo' == 'bar' }}
+        run: |
+          # Never
+          exit 1
+      - name: Done
+        run: |
+          echo "::notice::Done."
+

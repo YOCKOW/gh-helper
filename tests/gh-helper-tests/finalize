@@ -1,0 +1,24 @@
+#!/usr/bin/env zsh
+
+################################################################################
+# finalize
+#   © 2026 YOCKOW.
+#     Licensed under MIT License.
+#     See "LICENSE.txt" for more information.
+################################################################################
+
+set -u
+
+git checkout "$ORIGINAL_BRANCH_NAME"
+
+declare -r -a deletableBranches=(
+  "test-create-verified-commit-${UUID}"
+  "test-merge-pr-base-${UUID}"
+  "test-merge-pr-head-${UUID}"
+)
+declare aBranch
+for aBranch in $deletableBranches; do
+  if gh-helper remote-branch-exists --exit-code --remote "$REMOTE_NAME" "$aBranch"; then
+    git push "$REMOTE_NAME" --delete "$aBranch"
+  fi
+done
