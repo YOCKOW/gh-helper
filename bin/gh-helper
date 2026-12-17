@@ -11,6 +11,14 @@ set -eu
 # Constants/Variables
 ################################################################################
 
+declare -r -A VERSION=(
+  [major]=1
+  [minor]=0
+  [patch]=0
+  [prerelease]=''
+  [build-metadata]=''
+)
+
 declare -r commandName=$(basename "$0")
 declare -a commandArguments=($@)
 declare -a commandArgumentsBeforeDoubleDash=($@)
@@ -23,6 +31,7 @@ declare -A commonParsedArguments=(
   [repositoryName]=''
   [repository]=''
   [verbose]="false"
+  [version]="false"
 )
 declare -r -A subcommands=(
   [commit-is-verified]="
@@ -67,7 +76,8 @@ function __parseCommonArguments() {
   zparseopts -D -E -M -A parsedArguments -- \
     -help \
     R: -repo:=R \
-    v -verbose=v
+    v -verbose=v \
+    -version
 
   commandArguments=($@)
   commandArgumentsBeforeDoubleDash=($@)
@@ -104,6 +114,10 @@ function __parseCommonArguments() {
   if [[ -n "${parsedArguments[(i)-v]}" ]]; then
     commonParsedArguments[verbose]="true"
   fi
+
+  if [[ -n "${parsedArguments[(i)--version]}" ]]; then
+    commonParsedArguments[version]="true"
+  fi
 }
 __parseCommonArguments $commandArguments
 
@@ -117,6 +131,16 @@ fi
 
 # Internal Functions
 ################################################################################
+
+function version() {
+  printf '%d.%d.%d' "${VERSION[major]}" "${VERSION[minor]}" "${VERSION[patch]}"
+  if [[ -n "${VERSION[prerelease]}" ]]; then
+    printf '-%s' "${VERSION[prerelease]}"
+  fi
+  if [[ -n "${VERSION[build-metadata]}" ]]; then
+    printf '+%s' "${VERSION[build-metadata]}"
+  fi
+}
 
 function printError() {
   local -r message="$1"
@@ -209,6 +233,8 @@ function viewCommonOptions() {
 
 
 function viewHelp() {
+  echo "gh-helper $(version)"
+  echo
   echo "[Overview]"
   echo "Helper tool for gh cli."
   echo
@@ -1381,6 +1407,11 @@ function view-help() {
 
 # Execute subcommand
 ################################################################################
+
+if isTrue "${commonParsedArguments[version]}"; then
+  echo "$commandName $(version)"
+  return 0
+fi
 
 if [[ -z "$subcommandName" ]]; then
   verbosePrint "No subcommand name was given."
