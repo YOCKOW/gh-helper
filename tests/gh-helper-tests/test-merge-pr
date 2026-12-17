@@ -9,6 +9,11 @@
 
 set -eu
 
+if [[ -v GITHUB_ACTION ]]; then
+  echo "::notice::This test is skipped until the workflow is feasible."
+  return 0
+fi
+
 if [[ "${(L)RUNS_ON_GH_PR}" = "true" ]]; then
   echo "::notice::This test is skipped on a pull request."
   return 0
