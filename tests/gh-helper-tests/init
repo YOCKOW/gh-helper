@@ -21,10 +21,24 @@ local -r runsOnGHPR=$({
   fi
 })
 
+if [[ -v GITHUB_ACTION ]]; then
+  declare -r ghUserJSON="$(gh api user)"
+  declare -r ghUserName="$(echo "$ghUserJSON" | jq -r .name)"
+  declare -r ghUserLoginName="$(echo "$ghUserJSON" | jq -r .login)"
+  declare -r ghUserID="$(echo "$ghUserJSON" | jq -r .id)"
+  git config --local user.name "${ghUserName}[bot]"
+  git config --local user.email "${ghUserID}+${ghUserLoginName}[bot]@users.noreply.github.com"
+fi
+declare -r originalBranchName="$(git branch --show-current)"
+declare -r remoteName=$(git config --get "branch.${originalBranchName}.remote")
+
+
 PATH="${helperBinDir}:$PATH"
 
 SSTExport PATH "$PATH"
 SSTExport REPO_ROOT "$repoDir"
 SSTExport ASSETS_DIR "${repoDir}/assets"
 SSTExport RUNS_ON_GH_PR "$runsOnGHPR"
+SSTExport ORIGINAL_BRANCH_NAME "$originalBranchName"
+SSTExport REMOTE_NAME "$remoteName"
 SSTExport UUID "$(uuidgen)"
