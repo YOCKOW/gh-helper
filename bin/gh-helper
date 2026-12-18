@@ -1229,6 +1229,9 @@ _REMOTE_BRANCH_EXISTS_HELP_
   [[ -n "${localParsedArguments[(i)--exit-code]}" ]] && withExitCode="true"
 
   local remoteName="$(git config --get "branch.${branchName}.remote")"
+  if [[ -z "$remoteName" ]]; then
+    remoteName="$(git config --get "branch.$(git branch --show-current).remote")"
+  fi
   if [[ -n "${localParsedArguments[(i)--remote]}" ]]; then
     remoteName="${localParsedArguments[--remote]#=}"
   fi
