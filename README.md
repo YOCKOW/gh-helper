@@ -19,7 +19,7 @@ you can install gh-helper like:
 ```yaml
 jobs:
   my-test:
-    runs-on: ubuntu-lates
+    runs-on: ubuntu-latest
     steps:
       - name: Install gh-helper
         uses: YOCKOW/gh-helper@v1
