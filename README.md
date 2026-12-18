@@ -116,6 +116,21 @@ Sample command:
 gh-helper show-graphql-file-changes
 ```
 
+## "Composite Action" Available
+
+There is "action.yml" at top of this repository.
+You can install gh-helper like:
+
+```yaml
+jobs:
+  my-test:
+    runs-on: ubuntu-lates
+    steps:
+      - name: Install gh-helper
+        uses: YOCKOW/gh-helper@v1
+```
+
+
 # Requirements
 
 - [Zsh](https://www.zsh.org)
