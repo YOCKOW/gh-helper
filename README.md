@@ -119,6 +119,17 @@ gh-helper merge-pr 32
 gh-helper merge-pr https://github.com/owner/repo/pull/45 --fail-fast -- --squash
 ```
 
+### `remote-branch-exists`
+
+View the boolean value which indicates whether or not the specified branch exists on remote.
+
+Sample command:
+
+```console
+gh-helper remote-branch-exists "my-fancy-branch"
+gh-helper remote-branch-exists --remote "origin" "my-another-fancy-branch" --exit-code
+```
+
 
 ### `show-graphql-file-changes`
 
