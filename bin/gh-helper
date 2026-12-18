@@ -49,6 +49,7 @@ declare -r -A subcommands=(
     Merge pull request after all status checks pass.
     This may be useful if the repository in question can't enable auto-merge."
   [pass]='All arguments are passed to `gh`.'
+  [remote-branch-exists]='View the boolean value which indicates whether or not the specified branch exists on remote.'
   [show-graphql-file-changes]="Show a description of GraphQL 'FileChanges' object for current staged files."
   [view-help]='View this message.'
 )
@@ -57,7 +58,6 @@ declare -r -a testableSubcommands=(
   graphql-escape-string
   graphql-input
   json-escape-string
-  remote-branch-exists
 )
 declare -r cacheDirectory="$(mktemp -d)"
 
@@ -510,43 +510,6 @@ function json-escape-string() {
     fi
   done
   printf '%s' "$escaped"
-}
-
-function remote-branch-exists() {
-  local -A localParsedArguments=()
-  zparseopts -D -E -M -A localParsedArguments -- \
-    -exit-code \
-    -remote:
-
-  if [[ ${#@[@]} -lt 1 ]]; then
-    fatalError "Missing branch name."
-  elif [[ ${#@[@]} -gt 1 ]]; then
-    fatalError "Too many arguments."
-  fi
-  local -r branchName="$1"
-
-  local withExitCode="false"
-  [[ -n "${localParsedArguments[(i)--exit-code]}" ]] && withExitCode="true"
-
-  local remoteName="$(git config --get "branch.${branchName}.remote")"
-  if [[ -n "${localParsedArguments[(i)--remote]}" ]]; then
-    remoteName="${localParsedArguments[--remote]#=}"
-  fi
-  [[ -n "$remoteName" ]] || fatalError "Missing remote name."
-
-  if isTrue "$withExitCode"; then
-    if remoteBranchExists "$remoteName" "$branchName"; then
-      return 0
-    else
-      return 1
-    fi
-  else
-    if remoteBranchExists "$remoteName" "$branchName"; then
-      echo "true"
-    else
-      echo "false"
-    fi
-  fi
 }
 
 # Subcommands
@@ -1233,6 +1196,59 @@ function pass() {
   _gh $ghArguments
 }
 
+function remote-branch-exists() {
+  if shouldViewHelp; then
+    viewSubcommandHelp remote-branch-exists
+    cat <<_REMOTE_BRANCH_EXISTS_HELP_
+[Options]
+    --exit-code:
+        The program exits with 0 if the branch exists on remote.
+        Othewise, it exits with 1.
+    --remote=<string>:
+        Remote name. (Default: The name of current upstream)
+[Examples]
+    $commandName remote-branch-exists "my-fancy-branch"
+
+_REMOTE_BRANCH_EXISTS_HELP_
+    return 0
+  fi
+
+  local -A localParsedArguments=()
+  zparseopts -D -E -M -A localParsedArguments -- \
+    -exit-code \
+    -remote:
+
+  if [[ ${#@[@]} -lt 1 ]]; then
+    fatalError "Missing branch name."
+  elif [[ ${#@[@]} -gt 1 ]]; then
+    fatalError "Too many arguments."
+  fi
+  local -r branchName="$1"
+
+  local withExitCode="false"
+  [[ -n "${localParsedArguments[(i)--exit-code]}" ]] && withExitCode="true"
+
+  local remoteName="$(git config --get "branch.${branchName}.remote")"
+  if [[ -n "${localParsedArguments[(i)--remote]}" ]]; then
+    remoteName="${localParsedArguments[--remote]#=}"
+  fi
+  [[ -n "$remoteName" ]] || fatalError "Missing remote name."
+
+  if isTrue "$withExitCode"; then
+    if remoteBranchExists "$remoteName" "$branchName"; then
+      return 0
+    else
+      return 1
+    fi
+  else
+    if remoteBranchExists "$remoteName" "$branchName"; then
+      echo "true"
+    else
+      echo "false"
+    fi
+  fi
+}
+
 function show-graphql-file-changes() {
   if shouldViewHelp; then
     viewSubcommandHelp create-verified-commit
@@ -1246,6 +1262,7 @@ function show-graphql-file-changes() {
         Put the result to the file at the specified path.
         "-" means standard output.
 _GRAPHQL_FILE_CHANGES_HELP_
+    return 0
   fi
 
   requireCommand git
