@@ -1,0 +1,20 @@
+name: "Install gh-helper"
+branding:
+  color: "green"
+  icon: "chevrons-up"
+description: "Install gh-helper."
+runs:
+  using: composite
+  steps:
+    - name: Install dependencies of gh-helper
+      shell: bash
+      if: runner.os == 'Linux'
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends zsh
+    - name: Install gh-helper
+      env:
+        GITHUB_ACTION_PATH: ${{ github.action_path }}
+      shell: zsh {0}
+      run: |
+        echo "${GITHUB_ACTION_PATH}/bin" >>"$GITHUB_PATH"
