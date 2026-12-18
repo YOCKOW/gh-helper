@@ -11,6 +11,20 @@ It's a tool that supports `gh` cli. Note that it is expected that this tool is u
 
 - Copy `./bin/gh-helper` into one of your `PATH` directories.
 
+### "Composite Action" Available
+
+Since there is "action.yml" at top of this repository,
+you can install gh-helper like:
+
+```yaml
+jobs:
+  my-test:
+    runs-on: ubuntu-lates
+    steps:
+      - name: Install gh-helper
+        uses: YOCKOW/gh-helper@v1
+```
+
 
 ## Tools
 
@@ -114,20 +128,6 @@ Sample command:
 
 ```console
 gh-helper show-graphql-file-changes
-```
-
-## "Composite Action" Available
-
-There is "action.yml" at top of this repository.
-You can install gh-helper like:
-
-```yaml
-jobs:
-  my-test:
-    runs-on: ubuntu-lates
-    steps:
-      - name: Install gh-helper
-        uses: YOCKOW/gh-helper@v1
 ```
 
 
