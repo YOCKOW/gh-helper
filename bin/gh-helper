@@ -14,7 +14,7 @@ set -eu
 declare -r -A VERSION=(
   [major]=1
   [minor]=0
-  [patch]=0
+  [patch]=3
   [prerelease]=''
   [build-metadata]=''
 )
@@ -60,6 +60,12 @@ declare -r -a testableSubcommands=(
   json-escape-string
 )
 declare -r cacheDirectory="$(mktemp -d)"
+
+if [[ -v GITHUB_ACTION ]]; then
+  if [[ -z "${TERM:-}" ]]; then
+    export TERM=dumb
+  fi
+fi
 
 
 ## Parse Common Arguments
