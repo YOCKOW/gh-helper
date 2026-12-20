@@ -659,6 +659,9 @@ _CREATE_VERIFIED_COMMIT_HELP_
   local -r commitMessageBody="$(print -r -- "$commitMessage" | awk 'NR > 1')"
 
   local remoteName="$(git config --get "branch.${currentBranchName}.remote")"
+  if [[ -z "$remoteName" ]] && branchExists "$branchName"; then
+    remoteName="$(git config --get "branch.${branchName}.remote")"
+  fi
   if [[ -n "${localParsedArguments[(i)--remote]}" ]]; then
     remoteName="${localParsedArguments[--remote]#=}"
   fi
