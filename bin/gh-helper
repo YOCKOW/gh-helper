@@ -61,6 +61,12 @@ declare -r -a testableSubcommands=(
 )
 declare -r cacheDirectory="$(mktemp -d)"
 
+if [[ -v GITHUB_ACTION ]]; then
+  if [[ -z "${TERM:-}" ]]; then
+    export TERM=dumb
+  fi
+fi
+
 
 ## Parse Common Arguments
 function __parseCommonArguments() {
