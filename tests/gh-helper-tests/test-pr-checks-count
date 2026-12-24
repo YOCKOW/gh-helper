@@ -1,0 +1,13 @@
+#!/usr/bin/env zsh
+
+################################################################################
+# test-pr-checks-count
+#   © 2026 YOCKOW.
+#     Licensed under MIT License.
+#     See "LICENSE.txt" for more information.
+################################################################################
+
+set -u
+
+SSTAssertIntegerEqual "$(gh-helper pr-checks-count --repo YOCKOW/gh-helper 1)" 4  -l ${(%):-%I}
+SSTAssertIntegerEqual "$(gh-helper pr-checks-count https://GitHub.com/YOCKOW/gh-helper/pull/3)" 0  -l ${(%):-%I}

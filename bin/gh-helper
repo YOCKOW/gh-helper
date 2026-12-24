@@ -49,6 +49,7 @@ declare -r -A subcommands=(
     Merge pull request after all status checks pass.
     This may be useful if the repository in question can't enable auto-merge."
   [pass]='All arguments are passed to `gh`.'
+  [pr-checks-count]="View the number of Checks for the PR."
   [remote-branch-exists]='View the boolean value which indicates whether or not the specified branch exists on remote.'
   [show-graphql-file-changes]="Show a description of GraphQL 'FileChanges' object for current staged files."
   [view-help]='View this message.'
@@ -1203,6 +1204,31 @@ function pass() {
   fi
 
   _gh $ghArguments
+}
+
+function pr-checks-count() {
+  if shouldViewHelp; then
+    viewSubcommandHelp pr-checks-count
+    return 0
+  fi
+
+  if [[ ${#@[@]} -lt 1 ]]; then
+    fatalError "Missing PR identifier (URL, number, or branch)."
+  elif [[ ${#@[@]} -gt 1 ]]; then
+    fatalError "Too many arguments."
+  fi
+  local -r prID="$1"
+
+  local -a ghPRViewArguments=()
+  if [[ -n "${commonParsedArguments[repository]}" ]]; then
+    ghPRViewArguments=($ghPRViewArguments --repo "${commonParsedArguments[repository]}")
+  fi
+  ghPRViewArguments=($ghPRViewArguments "$prID" --json statusCheckRollup --jq '.statusCheckRollup | length')
+
+  {
+    gh pr view $ghPRViewArguments >&3 ||
+    printf '%s' '-1' >&3
+  } 3>&1
 }
 
 function remote-branch-exists() {
