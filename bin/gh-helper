@@ -185,7 +185,7 @@ function isTrue() {
 }
 
 function isVerbose() {
-  if isTrue "${commonParsedArguments[verbose]}"; then
+  if isTrue "${commonParsedArguments[verbose]}" || isTrue "${ACTIONS_RUNNER_DEBUG:-}" || isTrue "${ACTIONS_STEP_DEBUG:-}"; then
     return 0
   fi
   return 1
@@ -664,15 +664,18 @@ _CREATE_VERIFIED_COMMIT_HELP_
   [[ -n "$commitMessage" ]] || fatalError "Missing commit message."
   local -r commitMessageHeadline="$(print -r -- "$commitMessage" | head -n 1)"
   local -r commitMessageBody="$(print -r -- "$commitMessage" | awk 'NR > 1')"
+  verbosePrint "Commit message headline: $commitMessageHeadline"
+  verbosePrint "Commit message body: $commitMessageBody"
 
   local remoteName="$(git config --get "branch.${currentBranchName}.remote")"
   if [[ -z "$remoteName" ]] && branchExists "$branchName"; then
-    remoteName="$(git config --get "branch.${branchName}.remote")"
+    remoteName="$(git config --get "branch.${branchName}.remote" || :)"
   fi
   if [[ -n "${localParsedArguments[(i)--remote]}" ]]; then
     remoteName="${localParsedArguments[--remote]#=}"
   fi
   [[ -n "$remoteName" ]] || fatalError "Missing remote name."
+  verbosePrint "Remote name: $remoteName"
 
   local remoteURL; remoteURL="$(git remote get-url "$remoteName")"
   [[ -n "$remoteURL" ]] || fatalError "No URL for remote \"${remoteName}\"."
