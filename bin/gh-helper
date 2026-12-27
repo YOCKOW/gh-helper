@@ -62,13 +62,6 @@ declare -r -a testableSubcommands=(
 )
 declare -r cacheDirectory="$(mktemp -d)"
 
-if [[ -v GITHUB_ACTION ]]; then
-  if [[ -z "${TERM:-}" ]]; then
-    export TERM=dumb
-  fi
-fi
-
-
 ## Parse Common Arguments
 function __parseCommonArguments() {
   local -r -i indexOfDoubleDash=${@[(ie)--]}
@@ -138,6 +131,23 @@ fi
 
 # Internal Functions
 ################################################################################
+
+function __assert_consistentRepositoryArguments() {
+  if [[ -z "${commonParsedArguments[repository]}" ]]; then
+    if [[ -z "$commonParsedArguments[repositoryHost]" ]] && \
+       [[ -z "$commonParsedArguments[repositoryOwner]" ]] && \
+       [[ -z "$commonParsedArguments[repositoryName]" ]]; then
+      return 0
+    fi
+  else
+    if [[ -n "$commonParsedArguments[repositoryHost]" ]] && \
+       [[ -n "$commonParsedArguments[repositoryOwner]" ]] && \
+       [[ -n "$commonParsedArguments[repositoryName]" ]]; then
+      return 0
+    fi
+  fi
+  assertionFailed "Inconsistent parsed arguments for repository."  ${(%):-%I}
+}
 
 function version() {
   printf '%d.%d.%d' "${VERSION[major]}" "${VERSION[minor]}" "${VERSION[patch]}"
@@ -398,26 +408,25 @@ function _gh() {
   _exec gh $@
 }
 
+function _gh-autorepo() {
+  __assert_consistentRepositoryArguments
+
+  local -a ghArguments=($@)
+  if [[ ${#ghArguments[@]} -gt 0 ]] && [[ -n "${commonParsedArguments[repository]}" ]]; then
+    local -r ghCommand="${ghArguments[1]}"
+    case "$ghCommand" in
+    pr)
+      ghArguments=(--repo "${commonParsedArguments[repository]}" $ghArguments)
+    ;;
+    esac
+  fi
+  _gh $ghArguments
+}
+
 function _git() {
   _exec git $@
 }
 
-function __assert_consistentRepositoryArguments() {
-  if [[ -z "${commonParsedArguments[repository]}" ]]; then
-    if [[ -z "$commonParsedArguments[repositoryHost]" ]] && \
-       [[ -z "$commonParsedArguments[repositoryOwner]" ]] && \
-       [[ -z "$commonParsedArguments[repositoryName]" ]]; then
-      return 0
-    fi
-  else
-    if [[ -n "$commonParsedArguments[repositoryHost]" ]] && \
-       [[ -n "$commonParsedArguments[repositoryOwner]" ]] && \
-       [[ -n "$commonParsedArguments[repositoryName]" ]]; then
-      return 0
-    fi
-  fi
-  assertionFailed "Inconsistent parsed arguments for repository."  ${(%):-%I}
-}
 
 # Testable Subcommands
 ################################################################################
@@ -847,6 +856,8 @@ function merge-pr() {
     viewSubcommandHelp merge-pr
     cat <<_MERGE_PR_HELP_
 [Options]
+    --allow-no-checks:
+        Merges PR even if there are no checks.
     --cancel-as-success:
         Regards "cancel" state as a success. (Default: false)
     --disable-double-check:
@@ -909,6 +920,7 @@ _MERGE_PR_HELP_
 
   local -A localParsedArguments=()
   zparseopts -D -E -M -A localParsedArguments -- \
+    -allow-no-checks \
     -cancel-as-success \
     -disable-double-check \
     -dry-run \
@@ -916,6 +928,12 @@ _MERGE_PR_HELP_
     -interval: \
     -skip-as-failure \
     -timeout:
+
+  local allowNoChecks="false"
+  if [[ -n "${localParsedArguments[(i)--allow-no-checks]}" ]]; then
+    allowNoChecks="true"
+  fi
+  verbosePrint "Allow no checks: $allowNoChecks"
 
   local cancelAsSuccess="false"
   if [[ -n "${localParsedArguments[(i)--cancel-as-success]}" ]]; then
@@ -973,7 +991,7 @@ _MERGE_PR_HELP_
   verbosePrint "Target PR: ${prID}"
 
   local updatedTimeDescriptionOfPR=""
-  updatedTimeDescriptionOfPR="$(gh pr view "$prID" --json updatedAt --jq .updatedAt)"
+  updatedTimeDescriptionOfPR="$(_gh-autorepo pr view "$prID" --json updatedAt --jq .updatedAt || :)"
 
   if [[ -z "$updatedTimeDescriptionOfPR" ]]; then
     fatalError "Can't find PR for ${prID}."
@@ -981,13 +999,9 @@ _MERGE_PR_HELP_
   local -i -r updatedTimeOfPR=$(dateToUNIXTime "$updatedTimeDescriptionOfPR")
   local -i -r timeSinceLastUpdate=$(( $(date +%s) - $updatedTimeOfPR ))
   verbosePrint "$(secondsToReadable $timeSinceLastUpdate) have passed since the PR was updated."
-  if [[ $timeSinceLastUpdate -lt 10 ]]; then
-    verbosePrint "Waiting for a while because the PR is too fresh..."
-    sleep $(( 10 - $timeSinceLastUpdate ))
-  fi
-
-  if ! gh pr checks "$prID" --json bucket >/dev/null 2>/dev/null; then
-    fatalError "No checks for ${prID}."
+  if [[ $timeSinceLastUpdate -lt $intervalSeconds ]]; then
+    printInfo "Waiting for a while because the PR is too fresh..."
+    sleep $(( $intervalSeconds - $timeSinceLastUpdate ))
   fi
 
   ## End of "Parse Arguments"
@@ -1063,10 +1077,24 @@ _MERGE_PR_HELP_
       [cancel]=0
       [pending]=0
     )
-    local -i totalCount=0
-    local -r bucketListString=$(gh pr checks "$prID" --json bucket --jq '.[].bucket')
-    local aBucket=""
     local returnCode=0
+
+    local -i -r checksCount=$(pr-checks-count "$prID")
+    local bucketListString=""
+    if [[ $checksCount -lt 0 ]]; then
+      printError "Failed to get the number of checks."
+      return $returnCodeBit[unexpected]
+    elif [[ $checksCount -eq 0 ]]; then
+      if ! isTrue $allowNoChecks; then
+        printError "No checks for the PR: $prID"
+        return $returnCodeBit[unexpected]
+      fi
+    else
+      bucketListString=$(_gh-autorepo pr checks "$prID" --json bucket --jq '.[].bucket')
+    fi
+
+    local -i totalCount=0
+    local aBucket=""
     for aBucket in ${(f)bucketListString}; do
       totalCount=$(( $totalCount + 1 ))
       case "$aBucket" in
@@ -1085,12 +1113,13 @@ _MERGE_PR_HELP_
     for aBucket in pass skipping fail cancel pending; do
       resultDescriptions=($resultDescriptions "$aBucket ${buckets[$aBucket]}")
     done
-    tput cr el && \
+    [[ -z "${TERM:-}" ]] || tput cr el
     printf '[%s] Fetch#%d : %s (Total %d)' \
       "$(date '+%Y-%m-%d %H:%M:%S (%Z)')" \
       $numberOfTrials \
       "${(j:, :)resultDescriptions}" \
       $totalCount
+    [[ -n "${TERM:-}" ]] || echo ''
 
     return $returnCode
   }
@@ -1167,10 +1196,10 @@ _MERGE_PR_HELP_
       verbosePrint "Checks have passed, but PR isn't merged because '--dry-run' is specified."
     else
       verbosePrint "Merging the PR..."
-      if isTrue $(_gh pr view "$prID" --json closed --jq .closed); then
+      if isTrue $(_gh-autorepo pr view "$prID" --json closed --jq .closed); then
         printWarning "$prID has been already closed."
       else
-        _gh pr merge "$prID" $ghPRMergeArguments
+        _gh-autorepo pr merge "$prID" $ghPRMergeArguments
       fi
     fi
     return 0
@@ -1222,14 +1251,8 @@ function pr-checks-count() {
   fi
   local -r prID="$1"
 
-  local -a ghPRViewArguments=()
-  if [[ -n "${commonParsedArguments[repository]}" ]]; then
-    ghPRViewArguments=($ghPRViewArguments --repo "${commonParsedArguments[repository]}")
-  fi
-  ghPRViewArguments=($ghPRViewArguments "$prID" --json statusCheckRollup --jq '.statusCheckRollup | length')
-
   {
-    gh pr view $ghPRViewArguments >&3 ||
+    _gh-autorepo pr view "$prID" --json statusCheckRollup --jq '.statusCheckRollup | length' >&3 ||
     printf '%s' '-1' >&3
   } 3>&1
 }
