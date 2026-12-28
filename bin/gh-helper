@@ -423,6 +423,39 @@ function _gh-autorepo() {
   _gh $ghArguments
 }
 
+# Caller sample: _gh-api-autorepo /rest/api --jq '.'
+#   will be converted to --> gh api /repos/my-name/my-repo-name/rest/api --jq '.'
+function _gh-api-autorepo() {
+  if [[ ${#@[@]} -lt 1 ]] || [[ "${1[1]}" != "/"  ]]; then
+    assertionFailed "First argument must be a path."  ${(%):-%I}
+  fi
+  if [[ ${@[(Ie)--hostname]} -gt 0 ]]; then
+    assertionFailed "Hostname must not be passed."
+  fi
+
+  local -r apiPath="$1"
+  shift
+  local -r -a restArguments=($@)
+
+  __assert_consistentRepositoryArguments
+  local apiHost=""
+  local apiOwnerAndRepoName=""
+  if [[ -n "${commonParsedArguments[repository]}" ]]; then
+    apiHost="${commonParsedArguments[repositoryHost]}"
+    apiOwnerAndRepoName="${commonParsedArguments[repositoryOwner]}/${commonParsedArguments[repositoryName]}"
+  else
+    apiHost="github.com"
+    apiOwnerAndRepoName="$(get-owner-and-repo-name)"
+  fi
+  if [[ -z "$apiOwnerAndRepoName" ]]; then
+    fatalError "Failed to determine the owner and the repo name."
+  fi
+
+  local -r apiFullPath="/repos/${apiOwnerAndRepoName}${apiPath}"
+
+  _gh api "$apiFullPath" --hostname "$apiHost" $restArguments
+}
+
 function _git() {
   _exec git $@
 }
@@ -569,14 +602,8 @@ _COMMIT_IS_VERIFIED_HELP_
     withExitCode="true"
   fi
 
-  __assert_consistentRepositoryArguments
-  local specifiedRepository="${commonParsedArguments[repository]}"
-  if [[ -z "$specifiedRepository" ]]; then
-    specifiedRepository="$(get-owner-and-repo-name)"
-  fi
-
   local theResult="false"
-  theResult="$(pass api "/repos/${specifiedRepository}/commits/${commitHash}" --jq '.commit.verification.verified')"
+  theResult="$(_gh-api-autorepo "/commits/${commitHash}" --jq '.commit.verification.verified')"
 
   if isTrue "$theResult"; then
     echo "true"
