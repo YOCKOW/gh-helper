@@ -1141,13 +1141,18 @@ _MERGE_PR_HELP_
     for aBucket in pass skipping fail cancel pending; do
       resultDescriptions=($resultDescriptions "$aBucket ${buckets[$aBucket]}")
     done
-    [[ -z "${TERM:-}" ]] || tput cr el
+
+    if ! isVerbose && [[ -n "${TERM:-}" ]]; then
+      tput cr el
+    fi
     printf '[%s] Fetch#%d : %s (Total %d)' \
       "$(date '+%Y-%m-%d %H:%M:%S (%Z)')" \
       $numberOfTrials \
       "${(j:, :)resultDescriptions}" \
       $totalCount
-    [[ -n "${TERM:-}" ]] || echo ''
+    if isVerbose || [[ -z "${TERM:-}" ]]; then
+      echo ''
+    fi
 
     return $returnCode
   }
@@ -1166,8 +1171,6 @@ _MERGE_PR_HELP_
     __view-pr-checks-brief-stat "$prID"
     viewStatReturn=$?
     set -e
-    # newline if verbose.
-    if isVerbose; then; echo >&2; fi
 
     conclusion=$(__conclude $viewStatReturn)
     case "$conclusion" in
@@ -1191,15 +1194,14 @@ _MERGE_PR_HELP_
       previousConclusion="$conclusion"
     ;;
     *)
-      # newline if not verbose
-      if ! isVerbose; then; echo >&2; fi
       fatalError "Unexpected conclusion. ('${conclusion}' for code ${viewStatReturn})"
     ;;
     esac
 
     if isTrue "$shouldBreakLoop"; then
-      # newline if not verbose
-      if ! isVerbose; then; echo >&2; fi
+      if ! isVerbose && [[ -n "${TERM:-}" ]]; then
+        echo ''
+      fi
       verbosePrint "Results concluded."
       break
     fi
@@ -1208,8 +1210,6 @@ _MERGE_PR_HELP_
     elapsedTime=$(( $timeNow - $startTime ))
     verbosePrint "$(secondsToReadable $elapsedTime) have elapsed..."
     if [[ $elapsedTime -gt $timeoutSeconds ]]; then
-      # newline if not verbose
-      if ! isVerbose; then; echo >&2; fi
       fatalError "Time out. ($(secondsToReadable $elapsedTime))"
     fi
 
