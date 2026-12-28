@@ -1,7 +1,7 @@
 #!/usr/bin/env zsh
 
 ################################################################################
-# test-workflow-attempts-count
+# test-workflow-stuff
 #   © 2026 YOCKOW.
 #     Licensed under MIT License.
 #     See "LICENSE.txt" for more information.
@@ -11,3 +11,8 @@ set -u
 
 SSTAssertIntegerEqual "$(gh-helper workflow-attempts-count --repo YOCKOW/gh-helper 52083697104)" 2 -l ${(%):-%I}
 SSTAssertIntegerEqual "$(gh-helper workflow-attempts-count --repo YOCKOW/gh-helper 52214368960)" 1 -l ${(%):-%I}
+
+SSTAssertStringEqual \
+  "$(gh-helper jobs-short-stat --repo YOCKOW/gh-helper 52083697104)" \
+  "161131271640;completed;cancelled"$'\n'"161131273241;completed;success" \
+  -l ${(%):-%I}

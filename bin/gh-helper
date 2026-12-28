@@ -59,6 +59,7 @@ declare -r -a testableSubcommands=(
   graphql
   graphql-escape-string
   graphql-input
+  jobs-short-stat
   json-escape-string
 )
 declare -r cacheDirectory="$(mktemp -d)"
@@ -518,6 +519,25 @@ function graphql-input() {
   local -r inputSpecifier="$1"
   shift
   _gh api graphql --input "$inputSpecifier" $@
+}
+
+# argument: Workflow ID
+# output: <job id>;<status>;<conclusion> (per line)
+function jobs-short-stat() {
+  local -A localParsedArguments=()
+  zparseopts -D -E -M -A localParsedArguments -- -attempt:
+
+  local -i attempt=0
+  if [[ -n "${localParsedArguments[(i)--attempt]}" ]]; then
+    attempt=$(( 0 + "${localParsedArguments[--attempt]#=}" ))
+  fi
+
+  local -r workflowID="$1"
+  _gh-autorepo run view "$workflowID" \
+    --attempt "$attempt" \
+    --json jobs \
+    --jq '.jobs.[] | "\(.databaseId);\(.status);\(.conclusion)"' \
+  | sort -n
 }
 
 function json-escape-string() {
