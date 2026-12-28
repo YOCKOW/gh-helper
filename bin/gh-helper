@@ -53,6 +53,7 @@ declare -r -A subcommands=(
   [remote-branch-exists]='View the boolean value which indicates whether or not the specified branch exists on remote.'
   [show-graphql-file-changes]="Show a description of GraphQL 'FileChanges' object for current staged files."
   [view-help]='View this message.'
+  [workflow-attempts-count]="View the number of attempts of the workflow."
 )
 declare -r -a testableSubcommands=(
   graphql
@@ -415,7 +416,7 @@ function _gh-autorepo() {
   if [[ ${#ghArguments[@]} -gt 0 ]] && [[ -n "${commonParsedArguments[repository]}" ]]; then
     local -r ghCommand="${ghArguments[1]}"
     case "$ghCommand" in
-    pr)
+    pr | run)
       ghArguments=(--repo "${commonParsedArguments[repository]}" $ghArguments)
     ;;
     esac
@@ -1511,6 +1512,27 @@ _GRAPHQL_FILE_CHANGES_HELP_
 
 function view-help() {
   viewHelp
+}
+
+function workflow-attempts-count() {
+  if shouldViewHelp; then
+    viewSubcommandHelp workflow-attempts-count
+    cat <<_WORKFLOW_ATTEMPTS_COUNT_HELP_
+[Argument(s)]
+    <workflow-id>: 
+        The first and only argument to specify the workflow ID.
+_WORKFLOW_ATTEMPTS_COUNT_HELP_
+    return 0
+  fi
+
+  if [[ ${#@[@]} -lt 1 ]]; then
+    fatalError "Missing workflow ID."
+  elif [[ ${#@[@]} -gt 1 ]]; then
+    fatalError "Too many arguments."
+  fi
+
+  local -r workflowID="$1"
+  _gh-autorepo run view "$workflowID" --json attempt --jq '.attempt'
 }
 
 # Execute subcommand
