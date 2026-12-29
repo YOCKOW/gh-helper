@@ -521,9 +521,11 @@ function graphql-input() {
   _gh api graphql --input "$inputSpecifier" $@
 }
 
-# argument: Workflow ID
-# output: <job id>;<status>;<conclusion> (per line)
+# argument: Workflow Run ID (Integer or Node ID)
+# output: <job id>;<node id>;<status>;<conclusion> (per line)
 function jobs-short-stat() {
+  requireCommand jq "See https://github.com/jqlang/jq"
+
   local -A localParsedArguments=()
   zparseopts -D -E -M -A localParsedArguments -- -attempt:
 
@@ -532,12 +534,58 @@ function jobs-short-stat() {
     attempt=$(( 0 + "${localParsedArguments[--attempt]#=}" ))
   fi
 
-  local -r workflowID="$1"
-  _gh-autorepo run view "$workflowID" \
-    --attempt "$attempt" \
-    --json jobs \
-    --jq '.jobs.[] | "\(.databaseId);\(.status);\(.conclusion)"' \
-  | sort -n
+  if [[ ${#@[@]} -lt 1 ]]; then
+    fatalError "Missing workflow ID."
+  elif [[ ${#@[@]} -gt 1 ]]; then
+    fatalError "Too many arguments."
+  fi
+
+  local -r givenWorkflowRunID="$1"
+  local workflowRunNodeID=""
+  if [[ "$givenWorkflowRunID" =~ ^[0-9]+$ ]]; then
+    verbosePrint "Getting the Node ID of the workflow run..."
+    workflowRunNodeID=$(_gh-api-autorepo "/actions/runs/${givenWorkflowRunID}/attempts/${attempt}" --jq .node_id)
+  elif ! [[ "$givenWorkflowRunID" =~ ^WFR_  ]]; then
+    fatalError "Invalid workflow run ID: ${givenWorkflowID}"
+  fi
+
+  local -r queryString=$(
+    print -- '
+      query($id: ID!, $endCursor: String) {
+        node(id: $id) {
+          ... on WorkflowRun {
+            checkSuite {
+              checkRuns(first: 100, after: $endCursor) {
+                pageInfo {
+                  hasNextPage
+                  endCursor
+                }
+                nodes {
+                  databaseId
+                  id
+                  status
+                  conclusion
+                }
+              }
+            }
+          }
+        }
+      }
+    '  | tr -d '\n' | tr -s ' '
+  )
+
+  local endCursor=""
+  local resultJSON=""
+  local hasNextPage="true"
+  while true; do
+    resultJSON=$(graphql "$queryString" -f "id=${workflowRunNodeID}" -f endCursor="$endCursor")
+    hasNextPage=$(print -- "$resultJSON" | jq .data.node.checkSuite.checkRuns.pageInfo.hasNextPage)
+    print -- "$resultJSON" | jq -r '.data.node.checkSuite.checkRuns.nodes[] | "\(.databaseId);\(.id);\(.status);\(.conclusion)"'
+    if ! isTrue "$hasNextPage"; then
+      break
+    fi
+    endCusror="$(print -- "$resultJSON" | jq .data.node.checkSuite.checkRuns.pageInfo.endCurosr)"
+  done
 }
 
 function json-escape-string() {
