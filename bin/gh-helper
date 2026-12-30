@@ -314,19 +314,18 @@ function possibleURLsForRepo() {
   local -r repoOwner="$2"
   local -r repoName="$3"
 
-  local -r queryString=$(
-    print -- '
-      query($repoOwner: String!, $repoName: String!) {
-        repository(owner: $repoOwner, name: $repoName) {
-          sshUrl
-          url
-        }
+  setopt localoptions extendedglob
+  local -r queryString='
+    query($repoOwner: String!, $repoName: String!) {
+      repository(owner: $repoOwner, name: $repoName) {
+        sshUrl
+        url
       }
-    ' | tr -d '\n' | tr -s ' '
-  )
-
+    }
+  '
+  local -r flatQueryString=${(j: :)${(f)${queryString//[[:blank:]]#$'\n'[[:blank:]]#/$'\n'}}}
   function __graphql_urls() {
-    graphql "$queryString" \
+    graphql "$flatQueryString" \
     -f "repoOwner=$repoOwner" \
     -f "repoName=$repoName" \
     --hostname "$repoHost" \
@@ -549,36 +548,39 @@ function jobs-short-stat() {
     fatalError "Invalid workflow run ID: ${givenWorkflowID}"
   fi
 
-  local -r queryString=$(
-    print -- '
-      query($id: ID!, $endCursor: String) {
-        node(id: $id) {
-          ... on WorkflowRun {
-            checkSuite {
-              checkRuns(first: 100, after: $endCursor) {
-                pageInfo {
-                  hasNextPage
-                  endCursor
-                }
-                nodes {
-                  databaseId
-                  id
-                  status
-                  conclusion
-                }
+  setopt localoptions extendedglob
+  local -r queryString='
+    query($id: ID!, $endCursor: String) {
+      node(id: $id) {
+        ... on WorkflowRun {
+          checkSuite {
+            checkRuns(first: 100, after: $endCursor) {
+              pageInfo {
+                hasNextPage
+                endCursor
+              }
+              nodes {
+                databaseId
+                id
+                status
+                conclusion
               }
             }
           }
         }
       }
-    '  | tr -d '\n' | tr -s ' '
-  )
-
+    }
+  '
+  local -r flatQueryString=${(j: :)${(f)${queryString//[[:blank:]]#$'\n'[[:blank:]]#/$'\n'}}}
   local endCursor=""
   local resultJSON=""
   local hasNextPage="true"
   while true; do
-    resultJSON=$(graphql "$queryString" -f "id=${workflowRunNodeID}" -f endCursor="$endCursor")
+    resultJSON=$(
+      graphql "$flatQueryString" \
+      -f "id=${workflowRunNodeID}" \
+      -f endCursor="$endCursor"
+    )
     hasNextPage=$(print -- "$resultJSON" | jq .data.node.checkSuite.checkRuns.pageInfo.hasNextPage)
     print -- "$resultJSON" | jq -r '.data.node.checkSuite.checkRuns.nodes[] | "\(.databaseId);\(.id);\(.status);\(.conclusion)"'
     if ! isTrue "$hasNextPage"; then
