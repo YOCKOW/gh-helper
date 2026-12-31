@@ -471,7 +471,7 @@ function graphql() {
 
   local -r theQuery="$1"
   shift
-  _gh api graphql -f "query=$theQuery" $@
+  _gh api graphql --hostname "${commonParsedArguments[repositoryHost]:-github.com}" -f "query=$theQuery" $@
 }
 
 function graphql-escape-string() {
